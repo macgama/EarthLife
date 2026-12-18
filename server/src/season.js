@@ -72,6 +72,8 @@ const distM = (a, b) => Math.hypot((a.lon - b.lon) * Math.cos((((a.lat + b.lat) 
 
 export const SEASON_RULES = {
   seats: SEASON.seats, days: SEASON.days, name: 'Saison 1',
+  // Fin au plus tôt (ms depuis 1970, 0 : aucune) : la saison dure jusqu'à la plus tardive de cette date et de celle de la base, qui n'est pas réécrite.
+  endMs: 0,
   flushMs: 15000, cntMs: 1000, leaseMax: 90, leaseIdleMs: 600000, killBurst: 60, killPerSec: 6, rescueBurst: 6, rescuePerSec: 1 / 6, infectMs: 600000, popMin: 100, adjMaxM: 1500, progressMs: 30000, leaseTtlMs: 15000, nightEveryMs: 30000, checkEveryMs: 60000,
   initRetryMs: 5000, playedMs: DAY, enrolCacheMs: 60000,
   rowsPerMsg: 150, pairsMax: 40000, pairsPerReq: 600, pates: 800, nbPairs: 4000, unitCheckMs: 2000, unitAsk: [10, 0.5], winAsk: [20, 2],
@@ -136,9 +138,10 @@ export function createSeasons({ store, send = () => {}, log = () => {}, now = Da
           s = await store.seasonGet(1);
         }
         if (!s) return false;
-        season = s;
+        // Saison prolongée : la ligne de la base garde sa date (rien à migrer, rien à défaire) ; la fin retenue ne raccourcit jamais la saison.
+        season = R.endMs > s.endMs ? { ...s, endMs: R.endMs } : s;
         ready = true;
-        log('saison', { etat: 'prete', saison: s.id, debut: s.startMs, fin: s.endMs });
+        log('saison', { etat: 'prete', saison: s.id, debut: s.startMs, fin: season.endMs, ...(season !== s && { prolongee: true }) });
         return true;
       } catch (err) {
         stats.errors++;

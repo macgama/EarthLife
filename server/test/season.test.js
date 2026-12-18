@@ -971,6 +971,31 @@ test('fin de saison : fin annoncée, plus de geste, ville gelée en lecture', as
   assert.equal((await late.call('/v1/season/join', { level: 'facile' })).body.code, 'fin');
 });
 
+test('fin repoussée : la base garde sa date, la saison dure jusqu\'à la plus tardive des deux et n\'est jamais raccourcie', async () => {
+  const w = rig({ rules: { days: 3, endMs: T0 + 10 * DAY } });
+  const a = await seeded(w);
+  await a.send({ o: 'in', c: 'c01283' });
+  w.jump(T0 + 3 * DAY + 1);                                   // la date de la base est passée, la fin repoussée non
+  assert.equal(a.sv('end').length, 0);
+  assert.equal((await w.store.seasonGet(1)).endMs, T0 + 3 * DAY, 'la base n\'est pas réécrite');
+  const open = (await w.seasons.progress()).body.season;
+  assert.deepEqual([open.phase, open.endMs], ['en-cours', T0 + 10 * DAY]);
+  const late = await w.player(9, { join: false });
+  assert.equal((await late.call('/v1/season/join', { level: 'facile' })).status, 200, 'on s\'inscrit encore');
+  await a.send({ o: 'in', c: 'c01283' });
+  assert.equal(a.sv('no').length, 0, 'on entre encore dans sa ville');
+  w.jump(T0 + 10 * DAY + 1);
+  assert.equal(a.sv('end').length, 1);
+  assert.equal((await w.seasons.progress()).body.season.phase, 'terminee');
+  assert.equal((await a.call('/v1/season/tile', { t: TA, pates: pates(6), nb: [] })).body.code, 'fin');
+  // Une fin demandée plus tôt que celle de la base ne raccourcit rien (et 0 : aucune fin demandée).
+  for (const endMs of [T0 + DAY, 0]) {
+    const early = rig({ rules: { days: 3, endMs } });
+    assert.equal(await early.seasons.init(), true);
+    assert.equal((await early.seasons.progress()).body.season.endMs, T0 + 3 * DAY);
+  }
+});
+
 test('limites : seaux par compte et route, corps trop grand', async () => {
   const w = rig();
   const a = await w.player(1);

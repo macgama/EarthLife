@@ -394,6 +394,23 @@ test('progression de la saison : le point near est lu dans l\'adresse, arrondi a
     '/v1/season/progress?near=1,2,3', '/v1/season/progress?near=1e3,2', null]) assert.equal(nearOf(u), null, String(u));
 });
 
+test('config : SEASON_END_MS (fin de saison au plus tôt) vaut par défaut le 2027-02-28 23:59:59 UTC, se règle, et une valeur invalide est signalée', () => {
+  const file = path.join(os.tmpdir(), 'earthlife-pas-de-fichier');
+  const base = { DEV: '1' };
+  assert.equal(loadConfig({ env: base, file }).seasonEndMs, Date.UTC(2027, 1, 28, 23, 59, 59));
+  assert.equal(loadConfig({ env: { ...base, SEASON_END_MS: '0' }, file }).seasonEndMs, 0, '0 : aucune fin demandée');
+  assert.equal(loadConfig({ env: { ...base, SEASON_END_MS: '1900000000000' }, file }).seasonEndMs, 1900000000000);
+  const bad = loadConfig({ env: { ...base, SEASON_END_MS: 'bientôt' }, file });
+  assert.equal(bad.seasonEndMs, Date.UTC(2027, 1, 28, 23, 59, 59), 'valeur invalide : la valeur par défaut');
+  assert.ok(bad.warnings.some((w) => w.type === 'valeur-invalide' && w.variable === 'SEASON_END_MS'));
+  // Dans le fichier de réglages du serveur (là où Infomaniak la lira), la variable est connue : aucune clé inconnue signalée.
+  const envFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'earthlife-env-')), 'env');
+  fs.writeFileSync(envFile, 'DEV=1\nSEASON_END_MS=1900000000000\n', { mode: 0o600 });
+  const fromFile = loadConfig({ env: {}, file: envFile });
+  assert.equal(fromFile.seasonEndMs, 1900000000000);
+  assert.ok(!fromFile.warnings.some((w) => w.type === 'cle-inconnue'), 'variable connue');
+});
+
 test('routes de la saison : progression publique mise en cache 30 s, POST seulement avec corps borné, origine étrangère refusée, coupées avec SEASONS=0', async () => {
   const srv = await serve();
   try {

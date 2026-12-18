@@ -20,7 +20,7 @@ export const KNOWN_KEYS = [
   'ACCOUNTS', 'ACCOUNT_SECRET', 'MAIL', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'MAIL_FROM', 'MAIL_REPLY_TO',
   'MAIL_PER_HOUR', 'MAIL_PER_DAY', 'GAME_URL',
   // Saisons (season.js).
-  'SEASONS', 'SEASON_DAYS', 'SEASON_SEATS',
+  'SEASONS', 'SEASON_DAYS', 'SEASON_SEATS', 'SEASON_END_MS',
 ];
 const KNOWN = new Set(KNOWN_KEYS);
 
@@ -215,8 +215,11 @@ export function buildConfig(raw, { root = RELEASE_ROOT } = {}) {
     createPerHour: num('CREATE_PER_HOUR', 300, 0, 100000),
     accounts: accountsWanted && !off.length, accountSecret, mail, gameUrl,
     // Saisons (season.js) : vraies seulement avec les comptes ; SEASONS=0 les coupe, SEASON_DAYS et SEASON_SEATS les règlent.
+    // SEASON_END_MS : fin au plus tôt de la saison, en millisecondes depuis 1970 (0 : aucune). La Saison 1, finie le 2026-12-05, est
+    // prolongée par défaut jusqu'au 2027-02-28 23:59:59 UTC (1803859199000) ; la ligne en base garde sa date, la plus tardive des deux fait foi.
     seasons: bool('SEASONS', true) && accountsWanted && !off.length,
     seasonDays: num('SEASON_DAYS', 60, 1, 400), seasonSeats: num('SEASON_SEATS', 100, 1, 5000),
+    seasonEndMs: num('SEASON_END_MS', 1803859199000, 0, 4102444800000),
     appDir, logDir,
     version: readVersion(root),
     warnings, errors,

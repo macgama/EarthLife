@@ -179,7 +179,7 @@ export async function startServer({
   // Saisons de « Sauver sa ville » (season.js) : ville commune par monde ; seulement avec les comptes (SEASONS=0 les coupe).
   let seasons = null;
   if (config.seasons) {
-    seasons = createSeasons({ store: roomStore, send: (s, m) => room.send(s, m), log, rules: { seats: config.seasonSeats, days: config.seasonDays, ...seasonRules } });
+    seasons = createSeasons({ store: roomStore, send: (s, m) => room.send(s, m), log, rules: { seats: config.seasonSeats, days: config.seasonDays, endMs: config.seasonEndMs ?? 0, ...seasonRules } });
     room.setSeason(seasons.hooks);
     seasons.init().catch(() => {});
   }
