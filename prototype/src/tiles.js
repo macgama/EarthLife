@@ -6,11 +6,12 @@ import { makeProjection, pointInPolygon } from './geo.js';
 import { regionOf } from './climat.js';
 import { frameOf, sameRow, lookOf } from './batiment-look.js';
 import { matchSuisse, swissLook } from './suisse.js';
+import { streetFragments, addressFor, houseNumber } from './rues-noms.js';
 
 export const TILE_ZOOM = 14;
 export const TILEJSON_URL = 'https://tiles.openfreemap.org/planet';
 export const TILE_CACHE = 'earthlife-tiles-v1';
-export const LAYERS = ['building', 'transportation', 'water', 'waterway', 'landcover', 'landuse', 'poi'];
+export const LAYERS = ['building', 'transportation', 'transportation_name', 'housenumber', 'water', 'waterway', 'landcover', 'landuse', 'poi'];
 
 // ---------- Coordonnées des tuiles (Web Mercator) ----------
 
@@ -849,7 +850,7 @@ function visualLook(it, use, inside, parkGrid, out, boxes, all) {
 export function tileFeatures(layers, tx, ty, z, origin, swiss = null) {
   const proj = makeProjection(origin.lat, origin.lon);
   const n = 2 ** z;
-  const out = { buildings: [], roads: [], water: [], waterLines: [], areas: [], zones: [], pois: [], tracks: [], stops: [] };
+  const out = { buildings: [], roads: [], water: [], waterLines: [], areas: [], zones: [], pois: [], tracks: [], stops: [], streets: [] };
   const convert = (extent) => {
     return (pt) => {
       const lon = ((tx + pt[0] / extent) / n) * 360 - 180;
@@ -1128,6 +1129,24 @@ export function tileFeatures(layers, tx, ty, z, origin, swiss = null) {
     }
   }
 
+  // Noms de rues (couche transportation_name) et numéros de maison : le nom d'une rue se pose dans la scène (noms-choix.js),
+  // et un bâtiment qui porte un numéro garde son adresse (rue nommée la plus proche).
+  out.streets = streetFragments(layers.transportation_name, layers.transportation_name ? convert(layers.transportation_name.extent) : null);
+  const numberGrid = makeHashGrid(32);
+  const hLayer = layers.housenumber;
+  if (hLayer && out.streets.length) {
+    const toLocal = convert(hLayer.extent);
+    for (const f of hLayer.features) {
+      if (f.type !== 1) continue;
+      const n = houseNumber(f.properties?.housenumber);
+      if (!n) continue;
+      for (const pt of f.geometry.flat()) {
+        const p = toLocal(pt);
+        numberGrid.add(p.x, p.z, p.x, p.z, { x: p.x, z: p.z, n, stamp: 0 });
+      }
+    }
+  }
+
   // Bâtiments gardés : type, commerces, façades, porte (règles de la direction artistique, § 5).
   for (const it of all) {
     if (!it.own) continue;
@@ -1166,13 +1185,15 @@ export function tileFeatures(layers, tx, ty, z, origin, swiss = null) {
     let door = fe.door;
     if ((use === 'shed' && it.area < 6) || it.minHeight > 0 || (use === 'hall' && !fe.front)) door = null;
     const look = it.minHeight > 0 ? null : visualLook(it, use, inside, parkGrid, out, boxes, all);
+    const numbers = out.streets.length ? numberGrid.query(b.minX, b.minZ, b.maxX, b.maxZ).filter((q) => pointInPolygon(q.x, q.z, outer)) : [];
+    const address = numbers.length ? addressFor(numbers, out.streets, it.cx, it.cz) : null;
     out.buildings.push({
       id: it.id, rings: it.rings, cx: it.cx, cz: it.cz, area: it.area,
       height: it.h, minHeight: it.minHeight,
       colour: it.colour,
       bounds: it.bounds,
       heightKnown: it.known, region: regionOf(it.lat, it.lon), use, shop, shops: shopPts.length,
-      edges: fe.edges, door, hide3d: it.hide, ...(look ? { look } : null), ...(it.swiss ? { swiss: it.swiss } : null),
+      edges: fe.edges, door, hide3d: it.hide, ...(look ? { look } : null), ...(it.swiss ? { swiss: it.swiss } : null), ...(address ? { address } : null),
     });
   }
   return out;

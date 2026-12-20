@@ -35,6 +35,9 @@ import {
   halfFovH,
 } from './camera-basse.js';
 import { createFlancs } from './flancs.js';
+import { createNoms } from './noms-view.js';
+import { pickNames } from './noms-choix.js';
+import { addressLabel } from './rues-noms.js';
 import { PLAYER, createPlayer, createZombieDirector, updatePlayer, playerAttack, urbanDensity, targetZombieCount } from './game.js';
 import {
   planDelivery, questText, updateQuest, currentTarget, placeWith, refugeQuest, offerMissions, questReward, missionLine,
@@ -543,6 +546,23 @@ if (params.get('vue') === 'basse' || params.get('vue') === 'dessus') viewPrefs.m
 let viewPrefsTimer = 0;
 // Flèches sur le bord de l'écran vers les zombies hors du champ, en vue basse (src/flancs.js).
 const flancs = createFlancs($('flancs'), { max: BASSE.flancs.max });
+// Noms des rues et des lieux dans la scène (src/noms-view.js, noms-choix.js) ; ?noms=0 les retire.
+const nomsOn = params.get('noms') !== '0';
+const noms = createNoms(nomsOn ? $('noms') : null, { max: lowPower ? 4 : 6 });
+const nomsPoint = new THREE.Vector3(), nomsXY = { x: 0, y: 0 };
+let nomsList = [], nomsKeys = new Set(), nomsWait = 0, nomsAvoid = [], nomsAvoidAt = 0;
+// Éléments de l'interface que les noms laissent libres (rectangles relus une fois par seconde).
+const NOMS_AVOID = ['leftcol', 'vitals', 'inventory', 'topbuttons', 'objective', 'mapbox', 'toast', 'run', 'attack', 'search', 'action2', 'stick-base', 'wheel', 'pedal-brake', 'pedal-gas', 'gesture-toggle'];
+function nomsAvoidRects() {
+  const out = [];
+  for (const id of NOMS_AVOID) {
+    const el = $(id);
+    if (!el) continue;
+    const q = el.getBoundingClientRect();
+    if (q.width > 8 && q.height > 8) out.push({ l: q.left, t: q.top, r: q.right, b: q.bottom });
+  }
+  return out;
+}
 // Aspect effectif de la vue (tiroir ouvert : décalée, un côté va plus loin), pour le zoom et le brouillard ; vue donnée
 // au brouillard à chaque image (le même objet, sans allocation).
 let viewAspect = 1;
@@ -1946,14 +1966,14 @@ function updateFiche(s, dt) {
   const b = near === null ? null : s.store.buildings[near];
   const fiche = !b ? null : ficheOf({
     title: buildingTitle(b), home: s.refuge.base?.id === b.id, searchedAt: searchedAtOf(s, b), searchedMs: LIMITS.searchedMs,
-    now: Date.now(), zone: city.zoneAt(s, b.cx, b.cz), rooms: interior.roomsOf(s, b),
+    now: Date.now(), zone: city.zoneAt(s, b.cx, b.cz), rooms: interior.roomsOf(s, b), address: addressLabel(b.address),
   });
-  const key = fiche ? `${fiche.title}\n${fiche.lines.join('\n')}` : '';
+  const key = fiche ? `${fiche.title}\n${fiche.address ?? ''}\n${fiche.lines.join('\n')}` : '';
   if (key === s.ficheKey) return;
   s.ficheKey = key;
   $('fiche').hidden = !fiche;
   if (!fiche) return;
-  $('fiche-title').textContent = fiche.title;
+  $('fiche-title').textContent = fiche.address ? `${fiche.title} · ${fiche.address}` : fiche.title;
   $('fiche-lines').replaceChildren(...fiche.lines.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
 }
 
@@ -3366,6 +3386,25 @@ function syncScene(s, dt) {
   if (pose.k > 0.6 && !r.inside && !p.hidden && !s.ended) {
     flancs.update(flankAlerts({ x: p.x, z: p.z, yaw: s.cameraYaw, half: halfFovH(pose.fov, camera.aspect), zombies: s.director.zombies }), window.innerWidth, window.innerHeight);
   } else flancs.clear();
+  // Noms des rues et des lieux : dehors seulement (ni au refuge ni dans un bâtiment), choisis cinq fois par seconde.
+  if (nomsOn && !s.indoor && !r.inside && !p.hidden && !s.ended && s.store.source === 'tiles') {
+    nomsWait -= dt;
+    if (nomsWait <= 0) {
+      nomsWait = 0.2;
+      nomsList = pickNames(s.store, p.x, p.z, { prev: nomsKeys });
+      nomsKeys = new Set();
+      const relief = !!s.grid.terrain?.enabled;
+      for (const n of nomsList) { nomsKeys.add(n.key); n.y = (relief ? groundAt(s.grid, n.x, n.z) : 0) + n.h; }
+    }
+    const nw = window.innerWidth, nh = window.innerHeight;
+    if (performance.now() - nomsAvoidAt > 1000) { nomsAvoidAt = performance.now(); nomsAvoid = nomsAvoidRects(); }
+    noms.update(nomsList, (n) => {
+      nomsPoint.set(n.x, n.y, n.z).project(camera);
+      if (nomsPoint.z > 1 || nomsPoint.z < -1) return null;
+      nomsXY.x = ((nomsPoint.x + 1) / 2) * nw; nomsXY.y = ((1 - nomsPoint.y) / 2) * nh;
+      return nomsXY;
+    }, nw, nh, nomsAvoid);
+  } else { noms.clear(); nomsWait = 0; }
   syncBase(s, dt);
   propsView.update(dt);
   if (onlineOn) {

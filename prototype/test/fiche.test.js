@@ -51,3 +51,11 @@ test('bâtiment avec intérieur : « n pièces sur m fouillées », « fouillé 
   assert.equal(searchLine({ searchedAt: null }), 'Pas encore fouillé');
   assert.deepEqual(ficheOf({ title: 'Maison', rooms: { done: 2, total: 4 }, now }).lines, ['2 pièces sur 4 fouillées']);
 });
+
+test('l’adresse réelle s’ajoute à la fiche sans ajouter de ligne', () => {
+  const sans = ficheOf({ title: 'Habitation', now: NOW });
+  const avec = ficheOf({ title: 'Habitation', now: NOW, address: 'Chemin de la Moille 12' });
+  assert.equal(avec.address, 'Chemin de la Moille 12');
+  assert.deepEqual(avec.lines, sans.lines);
+  assert.equal('address' in sans, false);
+});
