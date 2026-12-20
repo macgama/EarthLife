@@ -901,6 +901,13 @@ body.touch #objective { grid-column: 2 / -1; grid-row: 2; }
 #flancs .flanc.on { opacity: .6; }
 #flancs .flanc.near { opacity: 1; }
 #flancs .flanc path { fill: currentColor; stroke: rgba(0, 0, 0, .6); stroke-width: 2; stroke-linejoin: round; }
+/* Noms des rues et des lieux, posés dans la scène (src/noms-view.js) : sous l'interface, jamais touchés. */
+#noms { position: fixed; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
+#noms .nom { position: absolute; left: 0; top: 0; max-width: 62vw; padding: 2px 7px 3px; border-radius: 4px; background: rgba(14, 20, 28, .56); color: #f4f0e6; font: 600 11px/1.25 var(--font-text); letter-spacing: .03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity var(--t-base) var(--ease-std); will-change: transform; text-shadow: 0 1px 1px rgba(0, 0, 0, .5); }
+#noms .nom.on { opacity: .88; }
+#noms .nom.far { opacity: .55; }
+#noms .nom.lieu { background: rgba(74, 54, 20, .62); }
+body.indoor #noms { display: none; }
 #compass .arrow.off, .compass-dist.off { display: none; }
 .compass-dist { position: absolute; left: 0; top: 0; color: var(--c-text); font: var(--fw-bold) var(--fs-xs) / 1 var(--font-text); font-variant-numeric: tabular-nums; text-shadow: var(--sh-text); white-space: nowrap; }
 /* Coup reçu : voile rouge radial sous les panneaux, son opacité suit le coup (main.js). */
@@ -1942,6 +1949,8 @@ body:has(> #card:not(.hidden):not(.rp-quiet)) #hud { opacity: var(--o-dim); }
   <div id="compass" aria-hidden="true"><svg class="arrow off" data-kind="quest" viewBox="0 0 32 32"><path d="M16 3 26.5 28 16 21.5 5.5 28Z"/></svg><svg class="arrow off" data-kind="home" viewBox="0 0 32 32"><path d="M16 3 26.5 28 16 21.5 5.5 28Z"/></svg><svg class="arrow off" data-kind="bag" viewBox="0 0 32 32"><path d="M16 3 26.5 28 16 21.5 5.5 28Z"/></svg><svg class="arrow off" data-kind="car" viewBox="0 0 32 32"><path d="M16 3 26.5 28 16 21.5 5.5 28Z"/></svg><svg class="arrow off" data-kind="horde" viewBox="0 0 32 32"><path d="M16 3 26.5 28 16 21.5 5.5 28Z"/></svg><svg class="arrow off" data-kind="horde" viewBox="0 0 32 32"><path d="M16 3 26.5 28 16 21.5 5.5 28Z"/></svg><span class="compass-dist off" id="compass-dist"></span></div>
  <!-- Vue basse : flèches sur le bord de l'écran vers les zombies hors du champ (src/flancs.js). -->
   <div id="flancs" aria-hidden="true"></div>
+  <!-- Noms des rues et des lieux dans la scène (src/noms-view.js). -->
+  <div id="noms" aria-hidden="true"></div>
   <div id="toast" class="pill" role="status" aria-live="polite" style="opacity:0"><span class="toast-icon" id="toast-icon" hidden></span><span id="toast-text"></span></div>
   <div id="controls">
     <div id="stick-base"><div id="stick-knob"></div></div>
