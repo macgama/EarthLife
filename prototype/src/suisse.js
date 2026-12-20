@@ -28,17 +28,18 @@ export function inSuisse(lat, lon) {
   return lat >= b.minLat && lat <= b.maxLat && lon >= b.minLon && lon <= b.maxLon;
 }
 
-// Lit une tuile JSON de build.py : { v, b: [[lon×1e6, lat×1e6, surface m², égout dm, faîtage dm, forme, cap°, pente°, egid]] }.
+// Lit une tuile JSON de build.py : { v, b: [[lon×1e6, lat×1e6, surface m², égout dm, faîtage dm, forme, cap°, pente°, egid, couleur du toit]] }
+// (la dernière colonne, 0xRRGGBB relevé sur l'orthophoto swissIMAGE, est facultative ; 0 ou absente = inconnue).
 // Un fichier d'une autre version ou abîmé donne une liste vide : le jeu retombe sur l'ancien dessin.
 export function parseSuisse(json) {
   if (!json || json.v !== SUISSE.format || !Array.isArray(json.b)) return [];
   const out = [];
   for (const r of json.b) {
     if (!Array.isArray(r) || r.length < 8) continue;
-    const [lon, lat, area, eave, ridge, kind, az, slope, egid = 0] = r;
+    const [lon, lat, area, eave, ridge, kind, az, slope, egid = 0, col = 0] = r;
     if (![lon, lat, area, eave, ridge, kind, az, slope].every(Number.isFinite)) continue;
     if (area <= 0 || eave <= 0 || ridge < eave || kind < 0 || kind > 4) continue;
-    out.push({ lat: lat / 1e6, lon: lon / 1e6, area, eave: eave / 10, ridge: ridge / 10, kind, az, slope, egid });
+    out.push({ lat: lat / 1e6, lon: lon / 1e6, area, eave: eave / 10, ridge: ridge / 10, kind, az, slope, egid, col: Number.isInteger(col) && col > 0 && col <= 0xffffff ? col : 0 });
   }
   return out;
 }
@@ -50,10 +51,27 @@ export function swissLook(rec) {
   const pitched = rec.kind === TOIT.DEUX_PANS || rec.kind === TOIT.CROUPE || rec.kind === TOIT.AUTRE;
   if (!pitched) {
     const top = rec.kind === TOIT.UN_PAN ? (rec.eave + rec.ridge) / 2 : rec.ridge;
-    return { h: Math.max(2.5, top), roof: { kind: rec.kind, rise: 0, az: rec.az, slope: rec.slope } };
+    return { h: Math.max(2.5, top), roof: { kind: rec.kind, rise: 0, az: rec.az, slope: rec.slope, ...(rec.col ? { col: rec.col } : null) } };
   }
   const rise = Math.min(RISE_MAX, Math.max(RISE_MIN, rec.ridge - rec.eave));
-  return { h: Math.max(2.5, rec.eave), roof: { kind: rec.kind, rise, az: rec.az, slope: rec.slope } };
+  return { h: Math.max(2.5, rec.eave), roof: { kind: rec.kind, rise, az: rec.az, slope: rec.slope, ...(rec.col ? { col: rec.col } : null) } };
+}
+
+// Couleur de jeu d'un toit relevé sur l'orthophoto (0xRRGGBB → '#rrggbb') : la photo aérienne est voilée par l'air et
+// l'ombre des pans, on ravive un peu la teinte (saturation × SAT) sans toucher à la clarté.
+const SAT = 1.4;
+export function roofHex(col) {
+  const r = ((col >> 16) & 255) / 255, g = ((col >> 8) & 255) / 255, b = (col & 255) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  let h = 0, sat = 0;
+  if (d > 1e-9) {
+    sat = d / (1 - Math.abs(2 * l - 1));
+    if (mx === r) h = ((g - b) / d + 6) % 6; else if (mx === g) h = (b - r) / d + 2; else h = (r - g) / d + 4;
+  }
+  const s2 = Math.min(1, sat * SAT), c = (1 - Math.abs(2 * l - 1)) * s2, x = c * (1 - Math.abs((h % 2) - 1)), m = l - c / 2;
+  const [r1, g1, b1] = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x];
+  const hex = (v) => Math.max(0, Math.min(255, Math.round((v + m) * 255))).toString(16).padStart(2, '0');
+  return `#${hex(r1)}${hex(g1)}${hex(b1)}`;
 }
 
 // Associe chaque bâtiment OpenFreeMap (items : { cx, cz, area, minHeight, hide }) à un bâtiment suisse (records de

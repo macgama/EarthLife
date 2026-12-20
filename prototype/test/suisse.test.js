@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  SUISSE, TOIT, inSuisse, parseSuisse, swissLook, matchSuisse, loadSuisse, loadSuisseIndex, RISE_MAX,
+  SUISSE, TOIT, inSuisse, parseSuisse, swissLook, matchSuisse, loadSuisse, loadSuisseIndex, RISE_MAX, roofHex,
 } from '../src/suisse.js';
 import { featuresFromBytes, tileToLonLat } from '../src/tiles.js';
 import { makeProjection } from '../src/geo.js';
@@ -23,10 +23,31 @@ test('parseSuisse : lit les lignes valides, ignore les autres, refuse une autre 
   const ok = row(6.7944, 46.6254, 120, 6.2, 10.1, TOIT.DEUX_PANS, 80, 36, 1234);
   const list = parseSuisse({ v: SUISSE.format, b: [ok, [1, 2], null, row(6.8, 46.6, -5, 6, 9, 2), row(6.8, 46.6, 50, 9, 6, 2), row(6.8, 46.6, 50, 6, 9, 9)] });
   assert.equal(list.length, 1);
-  assert.deepEqual(list[0], { lat: 46.6254, lon: 6.7944, area: 120, eave: 6.2, ridge: 10.1, kind: 2, az: 80, slope: 36, egid: 1234 });
+  assert.deepEqual(list[0], { lat: 46.6254, lon: 6.7944, area: 120, eave: 6.2, ridge: 10.1, kind: 2, az: 80, slope: 36, egid: 1234, col: 0 });
   assert.deepEqual(parseSuisse({ v: 99, b: [ok] }), []);
   assert.deepEqual(parseSuisse(null), []);
   assert.deepEqual(parseSuisse({ v: SUISSE.format }), []);
+});
+
+test('couleur du toit : colonne facultative, ravivée pour le jeu', () => {
+  const base = row(6.7944, 46.6254, 120, 6.2, 10.1, TOIT.DEUX_PANS, 80, 36, 1234);
+  const [a, b, c, d] = parseSuisse({ v: SUISSE.format, b: [[...base, 0x9a6c58], [...base, 0], [...base, -5], [...base, 0x1000000]] });
+  assert.equal(a.col, 0x9a6c58);
+  assert.deepEqual([b.col, c.col, d.col], [0, 0, 0]);
+  assert.equal(swissLook(a).roof.col, 0x9a6c58);
+  assert.equal('col' in swissLook(b).roof, false);
+  assert.equal(swissLook({ ...a, kind: TOIT.PLAT }).roof.col, 0x9a6c58);
+  // Gris : inchangé ; brun terne : plus saturé, même clarté ; noir et blanc : inchangés.
+  assert.equal(roofHex(0x808080), '#808080');
+  assert.equal(roofHex(0x000000), '#000000');
+  assert.equal(roofHex(0xffffff), '#ffffff');
+  const hex = roofHex(0x9a6c58);
+  const ch = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const sat = ([r, g, bl]) => { const mx = Math.max(r, g, bl), mn = Math.min(r, g, bl); return (mx - mn) / (255 - Math.abs(mx + mn - 255)); };
+  assert.ok(sat(ch(hex)) > sat(ch('#9a6c58')) * 1.2, hex);
+  const light = (h) => (Math.max(...ch(h)) + Math.min(...ch(h))) / 2;
+  assert.ok(Math.abs(light(hex) - light('#9a6c58')) <= 1);
+  assert.match(roofHex(0x123456), /^#[0-9a-f]{6}$/);
 });
 
 test('swissLook : toit à pans = mur à l\'égout et faîtage au-dessus ; plat = tout en haut ; un pan = à mi-pente', () => {
@@ -145,6 +166,30 @@ test('toit réel : faîtage à l\'égout + hauteur réelle, plat si swisstopo di
   assert.equal(pitchedRoof(house({ use: 'apartments', height: 9 })), null);
   assert.equal(pitchedRoof(house({ use: 'silo', swiss: { kind: TOIT.DEUX_PANS, rise: 4, az: 0, slope: 35 } })), null);
   assert.equal(pitchedRoof(house({ height: 16, swiss: { kind: TOIT.DEUX_PANS, rise: 4, az: 0, slope: 35 } })), null);
+});
+
+// Couleur (linéaire) d'un sommet du faîtage : le plus haut du maillage.
+const ridgeColour = (b) => {
+  const g = buildingsGeometry([b]), p = g.getAttribute('position'), c = g.getAttribute('color');
+  let top = -Infinity, at = 0;
+  for (let i = 0; i < p.count; i++) if (p.getY(i) > top) { top = p.getY(i); at = i; }
+  return [c.getX(at), c.getY(at), c.getZ(at)];
+};
+
+test('toit réel : la couleur relevée sur la photo aérienne remplace celle de la palette, sauf serre et silo', () => {
+  const roof = (col, extra = {}) => house({ swiss: { kind: TOIT.DEUX_PANS, rise: 4.2, az: 0, slope: 35, ...(col ? { col } : null) }, ...extra });
+  const red = ridgeColour(roof(0xcc3322)), blue = ridgeColour(roof(0x3355cc));
+  assert.ok(red[0] > 0.5 && red[0] > red[2] * 4, String(red));
+  assert.ok(blue[2] > 0.4 && blue[2] > blue[0] * 3, String(blue));
+  // Sans couleur : la palette de la région ; plat : la couleur s'applique aussi.
+  assert.notDeepEqual(ridgeColour(roof(0)), red);
+  assert.deepEqual(ridgeColour(roof(0)), ridgeColour(roof(0)));
+  const flatRed = house({ swiss: { kind: TOIT.PLAT, rise: 0, az: 0, slope: 0, col: 0xcc3322 }, use: 'shed', height: 3 });
+  const flatPlain = house({ swiss: { kind: TOIT.PLAT, rise: 0, az: 0, slope: 0 }, use: 'shed', height: 3 });
+  const sumOf = (b) => Array.from(buildingsGeometry([b]).getAttribute('color').array).reduce((m, v) => m + v, 0);
+  assert.notEqual(sumOf(flatRed), sumOf(flatPlain));
+  // Serre : sa matière propre.
+  assert.deepEqual(ridgeColour(roof(0xcc3322, { use: 'greenhouse', look: 'greenhouse' })), ridgeColour(roof(0x3355cc, { use: 'greenhouse', look: 'greenhouse' })));
 });
 
 // ---------- Les données publiées avec le jeu ----------

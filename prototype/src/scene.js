@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { shapeUse } from './tiles.js';
+import { roofHex } from './suisse.js';
 import { CLOUD_GLSL, bindClouds } from './nuages.js';
 import {
   BATI, REGIONS, NREG, NMAT, NFEAT, FEAT, MAT, REGION_INDEX, USES, NUSE, USE_INDEX, wallPick, roofPick, shade, featuresOf, roofFeatures, rnd,
@@ -290,6 +291,10 @@ const ridgeY = (b, H, hs, use) => (b.swiss?.rise > 0 ? H + b.swiss.rise : ridgeO
 const EAVE = 0.35, EAVE_SLACK = 0.25;
 const PITCHED_USES = new Set(['house', 'shed', 'church', 'barn', 'greenhouse']);
 const eaveOf = (b, use) => (use === 'barn' ? (b.region === 'alpes' ? 0.7 : 0.5) : use === 'house' && b.region === 'alpes' ? 0.7 : EAVE);
+// Couleur du toit : celle de l'orthophoto swissIMAGE (b.swiss.col, ravivée) quand on la connaît, sinon la palette de la région.
+// Serre, silo et parking gardent leur matière propre.
+const NO_PHOTO_ROOF = new Set(['silo', 'greenhouse', 'parking']);
+const roofHexOf = (b, shape, look, region, seed) => (b.swiss?.col && !NO_PHOTO_ROOF.has(look) ? roofHex(b.swiss.col) : roofPick(shape, look, region, seed));
 // Toit réel d'un bâtiment suisse (b.swiss, suisse.js) : plat ou à un pan (rise 0) = toit plat, quelle que soit l'utilisation ;
 // à pans = toit à pans pour toute utilisation qui n'a pas son propre dessin (silo, serre, parking, tour d'habitation), jusqu'à
 // 14 m d'égout et 26 m de portée (grandes fermes). Deux pans : pignons ; croupe : quatre pans. Même ajustement à l'emprise.
@@ -517,7 +522,7 @@ export function buildingsGeometry(buildings, floorOf = null) {
     if (rect?.kind === 'quad') {
       // Toit à pans calé sur l'emprise à 4 sommets : débord (0,35 m, plus aux chalets et granges), rive à H − 0,12, faîtage du
       // milieu d'un pignon au milieu de l'autre ; deux pans (deux triangles chacun) et deux pignons de mur.
-      const roofCol = colorOf(roofPick('pitched', look, region, seed >>> 8));
+      const roofCol = colorOf(roofHexOf(b, 'pitched', look, region, seed >>> 8));
       tri.col = roofCol;
       const { q, hs, eave } = rect;
       const e = grownRing(q, eave);
@@ -561,7 +566,7 @@ export function buildingsGeometry(buildings, floorOf = null) {
       tri.L = 0;
     } else if (rect) {
       // Toit à pans sur le rectangle orienté : débord, rive à H − 0,12, faîtage à H + k × petit côté.
-      const roofCol = colorOf(roofPick('pitched', look, region, seed >>> 8));
+      const roofCol = colorOf(roofHexOf(b, 'pitched', look, region, seed >>> 8));
       tri.col = roofCol;
       const { cx, cz, ux, uz, hl, hs, eave } = rect;
       const vx = -uz, vz = ux;
@@ -616,7 +621,7 @@ export function buildingsGeometry(buildings, floorOf = null) {
       for (const p of rings[0]) { sx += p.x; sz += p.z; }
       roofCone(rings[0], H, sx / rings[0].length, H + Math.max(0.9, Math.sqrt(area / Math.PI) * 0.6), sz / rings[0].length);
     } else {
-      tri.col = colorOf(roofPick('flat', look, region, seed >>> 8));
+      tri.col = colorOf(roofHexOf(b, 'flat', look, region, seed >>> 8));
       const contour = rings[0].map((p) => new THREE.Vector2(p.x, p.z));
       const holes = rings.slice(1).map((r) => r.map((p) => new THREE.Vector2(p.x, p.z)));
       const flat = contour.concat(...holes);
