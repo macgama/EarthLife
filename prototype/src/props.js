@@ -9,6 +9,7 @@ import { countsLabel } from './survival.js';
 import { chunkFeatures } from './world.js';
 import { carriageway, boxesClose } from './roadway.js';
 import { especeArbre } from './climat.js';
+import { inCover, treeScale } from './vegetation.js';
 
 // reach : distance au centre de l'objet. Tronc, carrosserie et banc bloquent le joueur (obstacles.js : cases de 1 m), qui ne peut donc
 // plus se tenir sur leur centre : la portée tient compte de l'emprise (voiture : jusqu'au bout du capot, 2,05 m + une case).
@@ -70,7 +71,7 @@ const BENCH_HALF = 0.8, BENCH_DEPTH = 0.25, BENCH_CLEAR = 0.2 + 0.3, BENCH_PUSH 
 // recalage à la bordure dessinée (7,9 m au plus), demi-voiture, puis la chaussée dessinée d'une autoroute voisine et
 // 1,9 m ; banc poussé de 3 m au plus). Marge prise : 32 m.
 export const PROP_REACH = 32;
-const FEATURE_KEYS = ['buildings', 'roads', 'water', 'waterLines', 'areas'];
+const FEATURE_KEYS = ['buildings', 'roads', 'water', 'waterLines', 'areas', 'vegTrees', 'vegHedges', 'cover'];
 const DRIVABLE = new Set(['primary', 'secondary', 'tertiary', 'minor', 'service']);
 const FOOT = new Set(['pedestrian', 'footway', 'path']);
 const PARKISH = new Set(['park', 'garden', 'recreation_ground', 'village_green', 'golf_course']);
@@ -169,7 +170,7 @@ function inOrNear(rings, x, z, margin) {
 // Réunit un ou plusieurs lots d'éléments (le morceau et ses voisins) sans doublon (un bâtiment à cheval sur deux
 // morceaux est rangé dans les deux) et ne garde que ceux dont la boîte passe à moins de PROP_REACH du morceau.
 function gather(f, x0, z0, size) {
-  const out = { buildings: [], roads: [], water: [], waterLines: [], areas: [] };
+  const out = { buildings: [], roads: [], water: [], waterLines: [], areas: [], vegTrees: [], vegHedges: [], cover: [] };
   const seen = new Set();
   const minX = x0 - PROP_REACH, maxX = x0 + size + PROP_REACH, minZ = z0 - PROP_REACH, maxZ = z0 + size + PROP_REACH;
   for (const part of Array.isArray(f) ? f : [f]) {
@@ -187,7 +188,7 @@ function gather(f, x0, z0, size) {
 }
 
 function sortFeatures(f) {
-  const ctx = { drive: [], others: [], walk: [], foot: [], rails: [], treeAreas: [], parks: [], buildings: f.buildings, water: f.water, waterLines: f.waterLines };
+  const ctx = { drive: [], others: [], walk: [], foot: [], rails: [], treeAreas: [], parks: [], buildings: f.buildings, water: f.water, waterLines: f.waterLines, vegTrees: f.vegTrees ?? [], vegHedges: f.vegHedges ?? [], cover: f.cover ?? [] };
   for (const r of f.roads) {
     if (r.rail) ctx.rails.push(r);
     else if (r.walkOnly) {
@@ -317,6 +318,12 @@ function retained(cands, cap) {
 const pick = (cands, cap) => retained(cands, cap).map((c) => c.prop);
 
 function trees(ctx, patch, x0, z0, size, proj) {
+  return [...proceduralTrees(ctx, patch, x0, z0, size, proj), ...realTrees(ctx, patch, x0, z0, size)];
+}
+
+// Arbres tirés au sort dans les bois et les parcs. Là où des arbres réels ont été relevés (ctx.cover, vegetation.js), ceux des parcs
+// laissent la place aux vrais ; ceux des bois restent (les bois d'OpenFreeMap ne sont pas dans le relevé).
+function proceduralTrees(ctx, patch, x0, z0, size, proj) {
   if (!ctx.treeAreas.length) return [];
   const cands = [];
   eachCell(proj, 'tree', x0, z0, size, (ilat, ilon, x, z, rand) => {
@@ -329,6 +336,7 @@ function trees(ctx, patch, x0, z0, size, proj) {
     if (!dense && !park) return;
     const keep = rand();
     if (keep >= (dense ? KEEP.wood : KEEP.park)) return;
+    if (!dense && ctx.cover.length && inCover(ctx.cover, x, z)) return;
     // Hors bâti, hors eau, hors route (trottoir compris) et hors allée.
     if (blocked(ctx, x, z, 1) || onAny(ctx.others, x, z, 2) || onAny(ctx.rails, x, z, 2) || onAny(ctx.walk, x, z, 0.5)) return;
     if (!patchFree(patch, x, z)) return;
@@ -338,6 +346,33 @@ function trees(ctx, patch, x0, z0, size, proj) {
     cands.push({ keep, prop: { id: cellId('tree', ilat, ilon), kind: 'tree', x, z, yaw, s, dark: dense, sp, v } });
   });
   return pick(cands, CAPS.tree);
+}
+
+// Arbres réels du morceau (vegetation.js : cimes relevées sur la hauteur de la végétation de swisstopo), à leur vraie place, à
+// l'échelle de leur hauteur et de leur cime. Le même arbre garde son identifiant (latitude et longitude relevées).
+const REAL_TREE_SALT = 0x3c6ef372, REAL_TREE_CAP = 240;
+function realTrees(ctx, patch, x0, z0, size) {
+  if (!ctx.vegTrees.length) return [];
+  const out = [];
+  for (const t of ctx.vegTrees) {
+    if (t.x < x0 || t.x >= x0 + size || t.z < z0 || t.z >= z0 + size) continue;
+    // Le dessin des routes et des bâtiments n'est pas celui du relevé au mètre près : un arbre sur la chaussée dessinée est écarté.
+    if (blocked(ctx, t.x, t.z, 0.6) || onAny(ctx.others, t.x, t.z, 0.6) || onAny(ctx.rails, t.x, t.z, 1) || onAny(ctx.walk, t.x, t.z, 0.3)) continue;
+    if (!patchFree(patch, t.x, t.z)) continue;
+    const rand = cellRand(REAL_TREE_SALT, hashText(t.id), 0);
+    const yaw = rand() * TAU, v = rand();
+    out.push({ h: t.h, prop: { id: t.id, kind: 'tree', x: t.x, z: t.z, yaw, s: treeScale(t.h, t.r), dark: false, sp: t.k ? 'conifere' : 'feuillu', v } });
+  }
+  // Au-delà du plafond, les plus hautes d'abord.
+  out.sort((a, b) => b.h - a.h || (a.prop.id < b.prop.id ? -1 : 1));
+  return out.slice(0, REAL_TREE_CAP).map((c) => c.prop);
+}
+
+// Entier stable tiré d'un texte (identifiant d'arbre).
+function hashText(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h | 0;
 }
 
 function cars(ctx, patch, x0, z0, size, proj, { marks = null, place = true } = {}) {

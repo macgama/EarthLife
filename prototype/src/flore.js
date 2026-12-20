@@ -7,6 +7,7 @@
 import { PLACEMENT } from './props.js';
 import { parcelle } from './bruit.js';
 import { hashId } from './campagne.js';
+import { inCover } from './vegetation.js';
 
 const { gather, sortFeatures, eachCell, cellId, cellRand, salt, step, blocked, onAny, patchFree, near, inOrNear, TAU } = PLACEMENT;
 
@@ -81,8 +82,13 @@ export function floreForChunk(f, patch, cx, cz, size, proj, { lowPower = false, 
   if (!f) return out;
   const gathered = gather(f, x0, z0, size);
   const nature = gathered.areas;
-  if (!nature.length) return out;
   const ctx = sortFeatures(gathered);
+  // Haies réelles (vegetation.js) : posées d'abord, avant les clôtures et les murets inventés, qui les évitent (`seen`).
+  const reelles = haiesReelles(ctx, patch, x0, z0, size);
+  if (!nature.length) {
+    out.haie = garder(reelles, caps.haie);
+    return out;
+  }
   const baies = new Set(); // identifiants des buissons qui portent des baies
   const champs = nature.some((a) => estChamp(a) || (a.cls === 'grass' && a.sub === 'garden'));
   const sansBatiment = !ctx.buildings.length;
@@ -120,7 +126,8 @@ export function floreForChunk(f, patch, cx, cz, size, proj, { lowPower = false, 
   }
   out.baie = out.buisson.filter((b) => baies.has(b.id)).map((b) => ({ ...b, kind: 'baie' }));
   const seen = new Set();
-  const limites = [...haies(nature, ctx, patch, x0, z0, size, proj, seen, vivant), ...haiesParcelles(nature, ctx, patch, x0, z0, size, seen)];
+  for (const c of reelles) seen.add(`${Math.round(c.item.x / 1.5)}_${Math.round(c.item.z / 1.5)}`);
+  const limites = [...reelles, ...haies(nature, ctx, patch, x0, z0, size, proj, seen, vivant), ...haiesParcelles(nature, ctx, patch, x0, z0, size, seen)];
   for (const kind of ['haie', 'cloture', 'muret']) out[kind] = garder(limites.filter((c) => c.item.kind === kind), caps[kind]);
   if (vivant) out.verger = garder(vergers(nature, ctx, patch, x0, z0, size, proj), caps.verger);
   return out;
@@ -187,6 +194,8 @@ function haies(areas, ctx, patch, x0, z0, size, proj, seen, vivant) {
           const ll = proj.toLatLon(x, z);
           const kind = limiteDe(cls, cellRand(HAIE_SALT, Math.round(ll.lat / 4e-4), Math.round(ll.lon / 6e-4))(), ll, vivant);
           if (!kind) continue;
+          // Zone relevée : les vraies haies y sont déjà (haiesReelles) ; les clôtures et les murets restent inventés.
+          if (kind === 'haie' && ctx.cover.length && inCover(ctx.cover, x, z)) continue;
           // Un contour dessiné par deux champs donne deux fois la même pièce.
           const coarse = `${Math.round(x / 1.5)}_${Math.round(z / 1.5)}`;
           if (seen.has(coarse)) continue;
@@ -238,6 +247,7 @@ function haiesParcelles(areas, ctx, patch, x0, z0, size, seen) {
         if (seen.has(coarse)) continue;
         seen.add(coarse);
         if (!estChamp(aireEn(areas, x, z)) || !pose(ctx, patch, x, z, 0.8)) continue;
+        if (ctx.cover.length && inCover(ctx.cover, x, z)) continue; // zone relevée : les vraies haies y sont déjà
         const [gx, gz] = grad(x, z, p.i !== q.i ? 'qx' : 'qy');
         const norme = Math.hypot(gx, gz);
         if (norme < 1e-6) continue;
@@ -250,6 +260,20 @@ function haiesParcelles(areas, ctx, patch, x0, z0, size, seen) {
         cands.push({ keep, item: { id, kind: 'haie', x, z, yaw: Math.atan2(gx, gz) + (rand() - 0.5) * 0.1, s: 1 + rand() * 0.3, v: rand() } });
       }
     }
+  }
+  return cands;
+}
+
+// Haies réelles du morceau (vegetation.js) : une pièce tous les 2,4 m le long de l'axe de chaque haie relevée (bandes de végétation de 1 à 5 m
+// de haut et de moins de 4 m de large), dans le cap relevé, à l'échelle de leur hauteur (la pièce fait 1,3 m de haut à l'échelle 1, l'emprise du décor plein est bornée à l'échelle 2).
+const HAIE_REELLE_SALT = 0x5a3c91d7;
+function haiesReelles(ctx, patch, x0, z0, size) {
+  const cands = [];
+  for (const t of ctx.vegHedges) {
+    if (t.x < x0 || t.x >= x0 + size || t.z < z0 || t.z >= z0 + size) continue;
+    if (blocked(ctx, t.x, t.z, 0.3) || onAny(ctx.others, t.x, t.z, 0.4) || onAny(ctx.rails, t.x, t.z, 1) || !patchFree(patch, t.x, t.z)) continue;
+    const rand = cellRand(HAIE_REELLE_SALT, hashId(t.id) * 4294967296 | 0, 7);
+    cands.push({ keep: rand(), item: { id: t.id, kind: 'haie', x: t.x, z: t.z, yaw: t.yaw, s: Math.min(2, Math.max(0.8, t.h / 1.5)), v: rand() } });
   }
   return cands;
 }

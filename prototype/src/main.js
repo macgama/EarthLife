@@ -3533,7 +3533,8 @@ function renderConditions() {
     : rt.enabled ? `<div><span class="live">Relief réel</span> ${DEM_ATTRIBUTION.replace('Relief : ', '')}, départ à ${nbsp(`${rt.ref} m`)}</div>`
       : '<div><span class="warn">Relief indisponible</span> (sol plat)</div>';
   // Hauteurs et toits réels des bâtiments suisses (suisse.js) : la source se cite (données ouvertes swisstopo).
-  const bati = s.store.swissCount ? '<div><span class="live">Bâtiments suisses</span> swissBUILDINGS3D et swissIMAGE © swisstopo</div>' : '';
+  const swiss = [s.store.swissCount ? 'swissBUILDINGS3D' : '', s.store.vegCount ? 'swissSURFACE3D, swissALTI3D' : '', s.store.swissCount || s.store.vegCount ? 'swissIMAGE' : ''].filter(Boolean);
+  const bati = swiss.length ? `<div><span class="live">${s.store.swissCount ? (s.store.vegCount ? 'Bâtiments et arbres suisses' : 'Bâtiments suisses') : 'Arbres suisses'}</span> ${swiss.join(', ')} © swisstopo</div>` : '';
   const meteo = w.source === 'live'
     ? `<span class="live">Météo en direct</span> Open-Meteo, relevée à ${nbsp(localTimeLabel(new Date(w.fetchedAt), w.utcOffsetSeconds))}`
     : w.source === 'forced' ? '<span class="warn">Météo forcée</span> pour le test' : '<span class="warn">Météo réelle indisponible</span>';
