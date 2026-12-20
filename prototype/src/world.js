@@ -112,6 +112,7 @@ export function addFeatures(store, f) {
     b.chunk = chunkKey(Math.floor(b.cx / store.chunkSize), Math.floor(b.cz / store.chunkSize));
     store.buildingIds.set(b.id, b.index);
     store.buildings.push(b);
+    if (b.swiss) store.swissCount = (store.swissCount ?? 0) + 1; // mention de la source (swisstopo) dans le bandeau des données
     insert(store, 'buildings', b, b.bounds);
     store.terrain?.canopy?.invalidate(Math.floor(b.cx / store.chunkSize), Math.floor(b.cz / store.chunkSize));
     fresh.push(b);
@@ -407,6 +408,9 @@ export function createTileLoader(store, { onTile, maxConcurrent = 2, retries = 2
     return templatePromise;
   }
 
+  // Bâtiments suisses réels (suisse.js) : `?suisse=0` les coupe, pour comparer avec la hauteur et le toit devinés d'avant.
+  const suisseOn = typeof location === 'undefined' || new URLSearchParams(location.search).get('suisse') !== '0';
+
   function startWorker() {
     if (worker || workerBroken || typeof Worker === 'undefined') return worker;
     try {
@@ -436,10 +440,12 @@ export function createTileLoader(store, { onTile, maxConcurrent = 2, retries = 2
   }
 
   async function loadOnMain(url, t) {
-    const { fetchTileBytes, featuresFromBytes } = await import('./tiles.js');
-    const { bytes, cached } = await fetchTileBytes(url);
+    const { fetchTileBytes, featuresFromBytes, tileToLonLat } = await import('./tiles.js');
+    const { loadSuisse } = await import('./suisse.js');
+    const c = tileToLonLat(t.x + 0.5, t.y + 0.5, t.z);
+    const [{ bytes, cached }, swiss] = await Promise.all([fetchTileBytes(url), suisseOn ? loadSuisse(t.x, t.y, t.z, c.lat, c.lon) : []]);
     const t0 = performance.now();
-    const features = featuresFromBytes(bytes, t.x, t.y, t.z, store.origin);
+    const features = featuresFromBytes(bytes, t.x, t.y, t.z, store.origin, swiss);
     return { features, cached, size: bytes.length, ms: performance.now() - t0 };
   }
 
@@ -449,7 +455,7 @@ export function createTileLoader(store, { onTile, maxConcurrent = 2, retries = 2
     return new Promise((resolve, reject) => {
       const id = nextId++;
       pendingJobs.set(id, { resolve, reject, retryOnMain: () => loadOnMain(url, t).then(resolve, reject) });
-      w.postMessage({ id, url, x: t.x, y: t.y, z: t.z, origin: { lat: store.origin.lat, lon: store.origin.lon } });
+      w.postMessage({ id, url, x: t.x, y: t.y, z: t.z, origin: { lat: store.origin.lat, lon: store.origin.lon }, suisse: suisseOn });
     });
   }
 

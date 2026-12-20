@@ -1,0 +1,136 @@
+// Bâtiments suisses réels (chantier « Reconnaître son vrai quartier », étape 2) : hauteur d'égout, hauteur de faîtage et
+// forme du toit lus dans swissBUILDINGS3D 3.0 (© swisstopo, données ouvertes, mention de la source).
+// OpenStreetMap ne donne la hauteur que de 0,4 % des bâtiments de Vulliens (23 % à Lausanne) : le jeu devinait presque tout.
+// Les données sont préparées hors ligne par tools/swiss-bati/build.py en une tuile JSON par tuile OpenFreeMap de zoom 14
+// (assets/ch/bati/14/<x>/<y>.json) et un index des tuiles qui existent (assets/ch/bati/index.json) : le jeu ne demande
+// jamais une tuile absente, et hors de Suisse il ne demande rien. Module pur (ni DOM ni THREE) : il tourne dans le worker
+// des tuiles. Sans tuile suisse, ou si un bâtiment n'y trouve pas son pareil, le jeu garde la hauteur et le toit d'avant.
+
+export const SUISSE = Object.freeze({
+  zoom: 14,
+  // Rectangle qui englobe la Suisse et le Liechtenstein (sud, nord, ouest, est) : hors de lui, aucune requête.
+  bbox: Object.freeze({ minLat: 45.78, maxLat: 47.86, minLon: 5.92, maxLon: 10.56 }),
+  format: 1,
+});
+
+// Formes de toit (mêmes indices que build.py).
+export const TOIT = Object.freeze({ PLAT: 0, UN_PAN: 1, DEUX_PANS: 2, CROUPE: 3, AUTRE: 4 });
+
+// Un bâtiment suisse se reconnaît à son centre (au plus MATCH.minDist m, ou la moitié de la racine de la surface) et à sa
+// surface (swisstopo compte le débord du toit : environ 1,25 fois celle d'OpenStreetMap).
+export const MATCH = Object.freeze({ minDist: 4, ratioMin: 0.45, ratioMax: 2.3 });
+// Pente maximale d'un toit rendue par le jeu : au-delà, le faîtage dépasserait les clochers de la région.
+export const RISE_MAX = 9;
+export const RISE_MIN = 0.8;
+
+export function inSuisse(lat, lon) {
+  const b = SUISSE.bbox;
+  return lat >= b.minLat && lat <= b.maxLat && lon >= b.minLon && lon <= b.maxLon;
+}
+
+// Lit une tuile JSON de build.py : { v, b: [[lon×1e6, lat×1e6, surface m², égout dm, faîtage dm, forme, cap°, pente°, egid]] }.
+// Un fichier d'une autre version ou abîmé donne une liste vide : le jeu retombe sur l'ancien dessin.
+export function parseSuisse(json) {
+  if (!json || json.v !== SUISSE.format || !Array.isArray(json.b)) return [];
+  const out = [];
+  for (const r of json.b) {
+    if (!Array.isArray(r) || r.length < 8) continue;
+    const [lon, lat, area, eave, ridge, kind, az, slope, egid = 0] = r;
+    if (![lon, lat, area, eave, ridge, kind, az, slope].every(Number.isFinite)) continue;
+    if (area <= 0 || eave <= 0 || ridge < eave || kind < 0 || kind > 4) continue;
+    out.push({ lat: lat / 1e6, lon: lon / 1e6, area, eave: eave / 10, ridge: ridge / 10, kind, az, slope, egid });
+  }
+  return out;
+}
+
+// Hauteur de jeu et toit d'un bâtiment suisse : { h, roof }. Toit plat ou à un pan : le bâtiment monte jusqu'en haut
+// (un pan : à mi-pente) et le jeu dessine un toit plat ; sinon le mur monte à l'égout et `rise` est la hauteur du faîtage
+// au-dessus de lui. `kind` garde la forme réelle (croupe : toit à quatre pans).
+export function swissLook(rec) {
+  const pitched = rec.kind === TOIT.DEUX_PANS || rec.kind === TOIT.CROUPE || rec.kind === TOIT.AUTRE;
+  if (!pitched) {
+    const top = rec.kind === TOIT.UN_PAN ? (rec.eave + rec.ridge) / 2 : rec.ridge;
+    return { h: Math.max(2.5, top), roof: { kind: rec.kind, rise: 0, az: rec.az, slope: rec.slope } };
+  }
+  const rise = Math.min(RISE_MAX, Math.max(RISE_MIN, rec.ridge - rec.eave));
+  return { h: Math.max(2.5, rec.eave), roof: { kind: rec.kind, rise, az: rec.az, slope: rec.slope } };
+}
+
+// Associe chaque bâtiment OpenFreeMap (items : { cx, cz, area, minHeight, hide }) à un bâtiment suisse (records de
+// parseSuisse), le plus proche d'abord, un seul de chaque côté. Rend un tableau parallèle à items (enregistrement ou null).
+// toLocal(lat, lon) -> { x, z } : mètres du jeu. Les pièces de bâtiment surélevées ou masquées ne sont jamais associées.
+export function matchSuisse(items, records, toLocal) {
+  const out = new Array(items.length).fill(null);
+  if (!items.length || !records.length) return out;
+  const cell = 24;
+  const grid = new Map();
+  const pts = records.map((r) => toLocal(r.lat, r.lon));
+  for (let i = 0; i < records.length; i++) {
+    const k = `${Math.floor(pts[i].x / cell)},${Math.floor(pts[i].z / cell)}`;
+    const list = grid.get(k);
+    if (list) list.push(i); else grid.set(k, [i]);
+  }
+  const pairs = [];
+  for (let n = 0; n < items.length; n++) {
+    const it = items[n];
+    if (it.hide || (it.minHeight ?? 0) > 0 || !(it.area > 0)) continue;
+    const tol = Math.max(MATCH.minDist, 0.5 * Math.sqrt(it.area));
+    const gx = Math.floor(it.cx / cell), gz = Math.floor(it.cz / cell), reach = Math.ceil(tol / cell);
+    for (let i = gx - reach; i <= gx + reach; i++) {
+      for (let j = gz - reach; j <= gz + reach; j++) {
+        for (const r of grid.get(`${i},${j}`) ?? []) {
+          const d = Math.hypot(pts[r].x - it.cx, pts[r].z - it.cz);
+          const ratio = records[r].area / it.area;
+          if (d <= tol && ratio >= MATCH.ratioMin && ratio <= MATCH.ratioMax) pairs.push([d, n, r]);
+        }
+      }
+    }
+  }
+  pairs.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  const taken = new Uint8Array(records.length);
+  for (const [, n, r] of pairs) {
+    if (out[n] || taken[r]) continue;
+    out[n] = records[r];
+    taken[r] = 1;
+  }
+  return out;
+}
+
+// ---------- Téléchargement (worker ou fil principal) ----------
+
+const indexPromises = new Map();
+
+// Adresse du dossier des tuiles suisses, à côté de src/ (jeu publié : assets/ch/bati/ à la racine du site).
+export function suisseBase() {
+  return new URL('../assets/ch/bati/', import.meta.url).href;
+}
+
+// Index des tuiles qui existent ({ "x/y" }), lu une fois par page ou worker ; absent ou illisible : aucune tuile.
+export function loadSuisseIndex(base = suisseBase(), fetchImpl = globalThis.fetch) {
+  let p = indexPromises.get(base);
+  if (!p) {
+    p = (async () => {
+      try {
+        const res = await fetchImpl(`${base}index.json`);
+        if (!res.ok) return new Set();
+        const j = await res.json();
+        return j?.v === SUISSE.format && j.z === SUISSE.zoom && Array.isArray(j.tiles) ? new Set(j.tiles) : new Set();
+      } catch { return new Set(); }
+    })();
+    indexPromises.set(base, p);
+  }
+  return p;
+}
+
+// Bâtiments suisses de la tuile (x, y, z) : liste (vide hors Suisse, hors index ou en cas d'erreur). `lat`, `lon` : centre
+// de la tuile, pour ne rien demander hors de la Suisse. Jamais d'exception : le jeu ne dépend pas de ces données.
+export async function loadSuisse(x, y, z, lat, lon, { base = suisseBase(), fetchImpl = globalThis.fetch } = {}) {
+  if (z !== SUISSE.zoom || !inSuisse(lat, lon)) return [];
+  try {
+    const index = await loadSuisseIndex(base, fetchImpl);
+    if (!index.has(`${x}/${y}`)) return [];
+    const res = await fetchImpl(`${base}${z}/${x}/${y}.json`);
+    if (!res.ok) return [];
+    return parseSuisse(await res.json());
+  } catch { return []; }
+}
