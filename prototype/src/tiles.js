@@ -846,7 +846,8 @@ function visualLook(it, use, inside, parkGrid, out, boxes, all) {
   return lookOf({ use, area: a, h, frame, poiParking, hasPoi, zoned, rural, rows, bigNear });
 }
 
-// `swiss` : bâtiments suisses réels de la tuile (parseSuisse, suisse.js), ou null : hauteur et toit réels à la place de la devinette.
+// `swiss` : bâtiments suisses réels de la tuile (parseSuisse, suisse.js) ou { b, c } avec les couleurs de toit (loadSuisseTuile), ou null :
+// hauteur, toit et couleur réels à la place de la devinette.
 export function tileFeatures(layers, tx, ty, z, origin, swiss = null) {
   const proj = makeProjection(origin.lat, origin.lon);
   const n = 2 ** z;
@@ -911,8 +912,10 @@ export function tileFeatures(layers, tx, ty, z, origin, swiss = null) {
   }
   // Bâtiments suisses réels (swissBUILDINGS3D) : leur hauteur et leur toit passent avant ceux d'OSM ; les voisins ainsi
   // renseignés servent aussi à deviner la hauteur de ceux que l'on n'a pas pu associer.
-  if (swiss?.length) {
-    const found = matchSuisse(all, swiss, (lat, lon) => proj.toLocal(lat, lon));
+  // `swiss` : liste de bâtiments suisses, ou { b: bâtiments, c: couleurs de toit } (loadSuisseTuile).
+  const sw = Array.isArray(swiss) ? { b: swiss, c: [] } : swiss ?? { b: [], c: [] };
+  if (sw.b.length) {
+    const found = matchSuisse(all, sw.b, (lat, lon) => proj.toLocal(lat, lon));
     for (let i = 0; i < all.length; i++) {
       if (!found[i]) continue;
       const look = swissLook(found[i]);
@@ -920,6 +923,12 @@ export function tileFeatures(layers, tx, ty, z, origin, swiss = null) {
       all[i].known = true;
       all[i].swiss = look.roof;
     }
+  }
+  // Couleur réelle du toit (orthophoto swissIMAGE), relevée sur les contours d'OpenStreetMap eux-mêmes : tous les bâtiments,
+  // maisons mitoyennes comprises, même ceux que swissBUILDINGS3D regroupe.
+  if (sw.c?.length) {
+    const found = matchSuisse(all, sw.c, (lat, lon) => proj.toLocal(lat, lon));
+    for (let i = 0; i < all.length; i++) if (found[i]) all[i].roofCol = found[i].col;
   }
   // Hauteurs : réelles quand OSM les donne, sinon médiane des voisins renseignés.
   const knownGrid = makeHashGrid(64);
@@ -1193,7 +1202,7 @@ export function tileFeatures(layers, tx, ty, z, origin, swiss = null) {
       colour: it.colour,
       bounds: it.bounds,
       heightKnown: it.known, region: regionOf(it.lat, it.lon), use, shop, shops: shopPts.length,
-      edges: fe.edges, door, hide3d: it.hide, ...(look ? { look } : null), ...(it.swiss ? { swiss: it.swiss } : null), ...(address ? { address } : null),
+      edges: fe.edges, door, hide3d: it.hide, ...(look ? { look } : null), ...(it.swiss ? { swiss: it.swiss } : null), ...(it.roofCol ? { roofCol: it.roofCol } : null), ...(address ? { address } : null),
     });
   }
   return out;

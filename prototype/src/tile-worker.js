@@ -1,7 +1,7 @@
 // Worker des tuiles : téléchargement (ou lecture du cache), décodage et conversion hors du fil principal,
 // pour que le jeu reste fluide quand une nouvelle zone arrive pendant la marche.
 import { fetchTileBytes, featuresFromBytes, tileToLonLat } from './tiles.js';
-import { loadSuisse } from './suisse.js';
+import { loadSuisseTuile } from './suisse.js';
 import { loadDemTile } from './dem.js';
 
 self.onmessage = async (e) => {
@@ -15,7 +15,7 @@ self.onmessage = async (e) => {
     }
     // Bâtiments suisses réels (suisse.js) : vide hors de Suisse, sans requête ; jamais d'échec pour le jeu.
     const c = tileToLonLat(x + 0.5, y + 0.5, z);
-    const [{ bytes, cached }, swiss] = await Promise.all([fetchTileBytes(url), suisse ? loadSuisse(x, y, z, c.lat, c.lon) : []]);
+    const [{ bytes, cached }, swiss] = await Promise.all([fetchTileBytes(url), suisse ? loadSuisseTuile(x, y, z, c.lat, c.lon) : null]);
     const t0 = performance.now();
     const features = featuresFromBytes(bytes, x, y, z, origin, swiss);
     self.postMessage({ id, features, cached, size: bytes.length, ms: performance.now() - t0 });

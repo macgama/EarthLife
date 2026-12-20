@@ -2,9 +2,9 @@
 
 Pour chaque bâtiment, on lit les pixels de l'orthophoto (tuiles WMTS Web Mercator, zoom 19, environ 0,3 m par pixel)
 qui tombent dans son emprise rétrécie de 0,6 m, on écarte l'ombre (le quart le plus sombre) et la végétation qui
-déborde, et on garde la couleur médiane : un entier 0xRRGGBB (0 = inconnue). Utilisé par build.py (--couleurs).
+déborde, et on garde la couleur médiane : un entier 0xRRGGBB (0 = inconnue). Utilisé par couleurs_toits.py.
 
-Dépendances : numpy, Pillow, pyproj, shapely (déjà demandées par build.py, plus numpy et Pillow).
+Dépendances : numpy, Pillow, pyproj, shapely.
 Les tuiles téléchargées sont gardées dans le dossier de travail (reprise possible, rien dans le dépôt).
 """
 import io, math, os, sys, time, urllib.error, urllib.request

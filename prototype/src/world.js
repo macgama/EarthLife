@@ -450,9 +450,9 @@ export function createTileLoader(store, { onTile, maxConcurrent = 2, retries = 2
 
   async function loadOnMain(url, t) {
     const { fetchTileBytes, featuresFromBytes, tileToLonLat } = await import('./tiles.js');
-    const { loadSuisse } = await import('./suisse.js');
+    const { loadSuisseTuile } = await import('./suisse.js');
     const c = tileToLonLat(t.x + 0.5, t.y + 0.5, t.z);
-    const [{ bytes, cached }, swiss] = await Promise.all([fetchTileBytes(url), suisseOn ? loadSuisse(t.x, t.y, t.z, c.lat, c.lon) : []]);
+    const [{ bytes, cached }, swiss] = await Promise.all([fetchTileBytes(url), suisseOn ? loadSuisseTuile(t.x, t.y, t.z, c.lat, c.lon) : null]);
     const t0 = performance.now();
     const features = featuresFromBytes(bytes, t.x, t.y, t.z, store.origin, swiss);
     return { features, cached, size: bytes.length, ms: performance.now() - t0 };

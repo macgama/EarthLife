@@ -10,10 +10,7 @@ Usage (Python 3.10+, pip install fiona shapely pyproj) :
   python3 build.py --out ../../assets/ch/bati --bbox 6.70,46.55,6.90,46.70 feuille1.gdb feuille2.gdb
   python3 build.py --out ../../assets/ch/bati --bbox 6.70,46.55,6.90,46.70 --fetch     # télécharge les feuilles (STAC)
 
-Avec --couleurs, une dixième colonne donne la couleur réelle du toit (0xRRGGBB, 0 = inconnue), lue dans l'orthophoto
-swissIMAGE (couleurs.py ; numpy et Pillow en plus).
-
-Données : swissBUILDINGS3D 3.0 et swissIMAGE © swisstopo (données ouvertes, mention de la source). Voir LISEZMOI.md.
+Données : swissBUILDINGS3D 3.0 © swisstopo (données ouvertes, mention de la source). Voir LISEZMOI.md.
 """
 import argparse, glob, json, math, os, re, sys, tempfile, urllib.request, zipfile
 from collections import defaultdict
@@ -196,7 +193,7 @@ def read_sheet(gdb, bbox_lv95, to_ll):
         ridge = max(eave, ridge_alt - ground)
         out.append({
             'lon': lon, 'lat': lat, 'area': shape.area, 'eave': eave, 'ridge': ridge,
-            'kind': kind, 'az': az, 'slope': slope, 'egid': p.get('EGID') or 0, 'shape': shape,
+            'kind': kind, 'az': az, 'slope': slope, 'egid': p.get('EGID') or 0,
         })
     return out
 
@@ -207,8 +204,6 @@ def main():
     ap.add_argument('--bbox', required=True, help='lon0,lat0,lon1,lat1 (WGS84) : seuls les bâtiments de ce rectangle sont gardés')
     ap.add_argument('--fetch', action='store_true', help='télécharge les feuilles swissBUILDINGS3D qui touchent la zone (STAC)')
     ap.add_argument('--work', default=None, help='dossier des téléchargements (défaut : temporaire)')
-    ap.add_argument('--couleurs', action='store_true', help='ajoute la couleur réelle du toit (orthophoto swissIMAGE, couleurs.py)')
-    ap.add_argument('--images', default=None, help='dossier des tuiles swissIMAGE téléchargées (défaut : <work>/swissimage)')
     ap.add_argument('gdb', nargs='*', help='feuilles .gdb déjà téléchargées')
     a = ap.parse_args()
     from pyproj import Transformer
@@ -235,14 +230,6 @@ def main():
                 continue
             seen.add(key)
             tiles[lonlat_tile(r['lon'], r['lat'])].append(r)
-    if a.couleurs:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        from couleurs import roof_colours
-        recs = [r for lst in tiles.values() for r in lst]
-        cache = a.images or os.path.join(a.work or tempfile.mkdtemp(prefix='swiss-bati-img-'), 'swissimage')
-        for r, c in zip(recs, roof_colours([r['shape'] for r in recs], cache)):
-            r['col'] = c
-        print(f'  couleurs de toit : {sum(1 for r in recs if r["col"])} sur {len(recs)}', file=sys.stderr)
     os.makedirs(a.out, exist_ok=True)
     index = set()
     idx_path = os.path.join(a.out, 'index.json')
@@ -253,8 +240,7 @@ def main():
         d = os.path.join(a.out, str(ZOOM), str(x))
         os.makedirs(d, exist_ok=True)
         rows = [[round(r['lon'] * 1e6), round(r['lat'] * 1e6), round(r['area']), round(r['eave'] * 10), round(r['ridge'] * 10),
-                 r['kind'], r['az'], r['slope'], r['egid']] + ([r['col']] if a.couleurs else [])
-                for r in sorted(recs, key=lambda r: (r['lat'], r['lon']))]
+                 r['kind'], r['az'], r['slope'], r['egid']] for r in sorted(recs, key=lambda r: (r['lat'], r['lon']))]
         with open(os.path.join(d, f'{y}.json'), 'w') as fh:
             json.dump({'v': FORMAT, 'src': 'swissBUILDINGS3D 3.0, swisstopo', 'b': rows}, fh, separators=(',', ':'))
         index.add(f'{x}/{y}')

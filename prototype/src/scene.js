@@ -291,10 +291,10 @@ const ridgeY = (b, H, hs, use) => (b.swiss?.rise > 0 ? H + b.swiss.rise : ridgeO
 const EAVE = 0.35, EAVE_SLACK = 0.25;
 const PITCHED_USES = new Set(['house', 'shed', 'church', 'barn', 'greenhouse']);
 const eaveOf = (b, use) => (use === 'barn' ? (b.region === 'alpes' ? 0.7 : 0.5) : use === 'house' && b.region === 'alpes' ? 0.7 : EAVE);
-// Couleur du toit : celle de l'orthophoto swissIMAGE (b.swiss.col, ravivée) quand on la connaît, sinon la palette de la région.
+// Couleur du toit : celle de l'orthophoto swissIMAGE (b.roofCol, ravivée) quand on la connaît, sinon la palette de la région.
 // Serre, silo et parking gardent leur matière propre.
 const NO_PHOTO_ROOF = new Set(['silo', 'greenhouse', 'parking']);
-const roofHexOf = (b, shape, look, region, seed) => (b.swiss?.col && !NO_PHOTO_ROOF.has(look) ? roofHex(b.swiss.col) : roofPick(shape, look, region, seed));
+const roofHexOf = (b, shape, look, region, seed) => (b.roofCol && !NO_PHOTO_ROOF.has(look) ? roofHex(b.roofCol) : roofPick(shape, look, region, seed));
 // Toit réel d'un bâtiment suisse (b.swiss, suisse.js) : plat ou à un pan (rise 0) = toit plat, quelle que soit l'utilisation ;
 // à pans = toit à pans pour toute utilisation qui n'a pas son propre dessin (silo, serre, parking, tour d'habitation), jusqu'à
 // 14 m d'égout et 26 m de portée (grandes fermes). Deux pans : pignons ; croupe : quatre pans. Même ajustement à l'emprise.
