@@ -9,7 +9,7 @@ import { createTerrain, chunkHeights, createCanopy, canopyRegion, DECK_REACH, BA
 import { DEM_URL, demUrl, loadDemTile } from './dem.js';
 
 export const CHUNK = 64;
-const EMPTY = Object.freeze({ buildings: [], roads: [], water: [], waterLines: [], areas: [], zones: [], pois: [] });
+const EMPTY = Object.freeze({ buildings: [], roads: [], water: [], waterLines: [], areas: [], zones: [], pois: [], streets: [], vegTrees: [], vegHedges: [], cover: [] });
 const ZONE_LOOT = { commercial: 'commercial', retail: 'retail', industrial: 'industrial', residential: 'house' };
 
 // relief : lire aussi les tuiles d'altitude (terrain.js) ; sans lui, ou si l'altitude n'arrive pas, le sol est plat.
@@ -20,6 +20,8 @@ export function createWorldStore(origin, { chunkSize = CHUNK, relief = false } =
     origin, chunkSize, proj,
     source: 'tiles', // 'tiles' ou 'procedural' (ville de secours)
     buildings: [], buildingIds: new Map(), pois: [], poiIds: new Set(),
+    // Noms de rues (rues-noms.js) : un tronçon vu par deux tuiles voisines n'est gardé qu'une fois.
+    streetIds: new Set(),
     // Voies (métro compris) et stations des trajets entre stations (transport.js) ; `rev` change à chaque ajout.
     tracks: [], trackIds: new Set(), stops: [], stopIds: new Set(), transitRev: 0,
     buckets: new Map(), tiles: new Map(),
@@ -41,7 +43,7 @@ function bucket(store, cx, cz, create) {
   const key = chunkKey(cx, cz);
   let b = store.buckets.get(key);
   if (!b && create) {
-    b = { buildings: [], roads: [], water: [], waterLines: [], areas: [], zones: [], pois: [] };
+    b = { buildings: [], roads: [], water: [], waterLines: [], areas: [], zones: [], pois: [], streets: [], vegTrees: [], vegHedges: [], cover: [] };
     store.buckets.set(key, b);
   }
   return b;
@@ -122,6 +124,20 @@ export function addFeatures(store, f) {
   for (const w of f.waterLines) insert(store, 'waterLines', w, w.bounds);
   for (const a of f.areas) insert(store, 'areas', a, a.bounds);
   for (const z of f.zones) insert(store, 'zones', z, z.bounds);
+  for (const st of f.streets ?? []) {
+    const a = st.points[0], z = st.points[st.points.length - 1];
+    const key = `${st.name}|${a.x.toFixed(1)},${a.z.toFixed(1)}|${z.x.toFixed(1)},${z.z.toFixed(1)}|${st.points.length}`;
+    if (store.streetIds.has(key)) continue;
+    store.streetIds.add(key);
+    insert(store, 'streets', st, st.bounds);
+  }
+  // Arbres et haies réels (vegetation.js) et la zone relevée : chaque tuile n'apporte que les siens (un arbre n'est que dans une tuile).
+  for (const t of f.vegTrees ?? []) insert(store, 'vegTrees', t, t.bounds);
+  for (const t of f.vegHedges ?? []) insert(store, 'vegHedges', t, t.bounds);
+  for (const c of f.cover ?? []) {
+    insert(store, 'cover', c, c.bounds);
+    store.vegCount = (store.vegCount ?? 0) + 1; // mention de la source (swisstopo) dans le bandeau des données
+  }
 
   // Type de quartier (commerces, industrie) quand aucun lieu précis n'est connu.
   for (const b of fresh) {
@@ -410,6 +426,8 @@ export function createTileLoader(store, { onTile, maxConcurrent = 2, retries = 2
 
   // Bâtiments suisses réels (suisse.js) : `?suisse=0` les coupe, pour comparer avec la hauteur et le toit devinés d'avant.
   const suisseOn = typeof location === 'undefined' || new URLSearchParams(location.search).get('suisse') !== '0';
+  // Arbres et haies réels (vegetation.js) : `?vegetation=0` les coupe, pour comparer avec les arbres et les haies inventés.
+  const vegOn = typeof location === 'undefined' || new URLSearchParams(location.search).get('vegetation') !== '0';
 
   function startWorker() {
     if (worker || workerBroken || typeof Worker === 'undefined') return worker;
@@ -441,11 +459,12 @@ export function createTileLoader(store, { onTile, maxConcurrent = 2, retries = 2
 
   async function loadOnMain(url, t) {
     const { fetchTileBytes, featuresFromBytes, tileToLonLat } = await import('./tiles.js');
-    const { loadSuisse } = await import('./suisse.js');
+    const { loadSuisseTuile } = await import('./suisse.js');
+    const { loadVegTuile, vegFeatures } = await import('./vegetation.js');
     const c = tileToLonLat(t.x + 0.5, t.y + 0.5, t.z);
-    const [{ bytes, cached }, swiss] = await Promise.all([fetchTileBytes(url), suisseOn ? loadSuisse(t.x, t.y, t.z, c.lat, c.lon) : []]);
+    const [{ bytes, cached }, swiss, veg] = await Promise.all([fetchTileBytes(url), suisseOn ? loadSuisseTuile(t.x, t.y, t.z, c.lat, c.lon) : null, vegOn ? loadVegTuile(t.x, t.y, t.z, c.lat, c.lon) : null]);
     const t0 = performance.now();
-    const features = featuresFromBytes(bytes, t.x, t.y, t.z, store.origin, swiss);
+    const features = { ...featuresFromBytes(bytes, t.x, t.y, t.z, store.origin, swiss), ...vegFeatures(veg, t.x, t.y, t.z, store.origin) };
     return { features, cached, size: bytes.length, ms: performance.now() - t0 };
   }
 
@@ -455,7 +474,7 @@ export function createTileLoader(store, { onTile, maxConcurrent = 2, retries = 2
     return new Promise((resolve, reject) => {
       const id = nextId++;
       pendingJobs.set(id, { resolve, reject, retryOnMain: () => loadOnMain(url, t).then(resolve, reject) });
-      w.postMessage({ id, url, x: t.x, y: t.y, z: t.z, origin: { lat: store.origin.lat, lon: store.origin.lon }, suisse: suisseOn });
+      w.postMessage({ id, url, x: t.x, y: t.y, z: t.z, origin: { lat: store.origin.lat, lon: store.origin.lon }, suisse: suisseOn, veg: vegOn });
     });
   }
 

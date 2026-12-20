@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  SUISSE, TOIT, inSuisse, parseSuisse, swissLook, matchSuisse, loadSuisse, loadSuisseIndex, RISE_MAX,
+  SUISSE, TOIT, inSuisse, parseSuisse, parseCouleurs, swissLook, matchSuisse, loadSuisse, loadSuisseTuile, loadSuisseIndex, RISE_MAX, roofHex,
 } from '../src/suisse.js';
 import { featuresFromBytes, tileToLonLat } from '../src/tiles.js';
 import { makeProjection } from '../src/geo.js';
@@ -27,6 +27,28 @@ test('parseSuisse : lit les lignes valides, ignore les autres, refuse une autre 
   assert.deepEqual(parseSuisse({ v: 99, b: [ok] }), []);
   assert.deepEqual(parseSuisse(null), []);
   assert.deepEqual(parseSuisse({ v: SUISSE.format }), []);
+});
+
+test('couleurs de toit : lignes valides seulement, ravivées pour le jeu', () => {
+  const list = parseCouleurs({ v: SUISSE.format, c: [[6794400, 46625400, 120, 0x9a6c58], [6794400, 46625400, 120, 0], [6794400, 46625400, 120, -5], [6794400, 46625400, 120, 0x1000000], [6794400, 46625400, 0, 0x9a6c58], [1, 2], null] });
+  assert.deepEqual(list, [{ lat: 46.6254, lon: 6.7944, area: 120, col: 0x9a6c58 }]);
+  assert.deepEqual(parseCouleurs({ v: 99, c: [[1, 2, 3, 4]] }), []);
+  assert.deepEqual(parseCouleurs({ v: SUISSE.format }), []);
+  assert.deepEqual(parseCouleurs(null), []);
+  // Gris : un peu plus sombre ; brun terne : plus saturé, même teinte, un peu plus sombre ; noir : inchangé.
+  assert.equal(roofHex(0x808080), '#717171');
+  assert.equal(roofHex(0x000000), '#000000');
+  assert.equal(roofHex(0xffffff), '#e0e0e0');
+  const hex = roofHex(0x9a6c58);
+  const ch = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const sat = ([r, g, bl]) => { const mx = Math.max(r, g, bl), mn = Math.min(r, g, bl); return (mx - mn) / (255 - Math.abs(mx + mn - 255)); };
+  assert.ok(sat(ch(hex)) > sat(ch('#9a6c58')) * 1.2, hex);
+  const light = (h) => (Math.max(...ch(h)) + Math.min(...ch(h))) / 2;
+  assert.ok(Math.abs(light(hex) - light('#9a6c58') * 0.88) <= 1.5);
+  // Même teinte (rapport des écarts de canaux).
+  const hue = ([r, g, bl]) => Math.atan2(Math.sqrt(3) * (g - bl), 2 * r - g - bl);
+  assert.ok(Math.abs(hue(ch(hex)) - hue(ch('#9a6c58'))) < 0.03);
+  assert.match(roofHex(0x123456), /^#[0-9a-f]{6}$/);
 });
 
 test('swissLook : toit à pans = mur à l\'égout et faîtage au-dessus ; plat = tout en haut ; un pan = à mi-pente', () => {
@@ -77,7 +99,7 @@ test('loadSuisse : aucune requête hors de Suisse ni hors index ; erreurs sans e
   const calls = [];
   const files = {
     'https://x.test/b/index.json': { v: 1, z: 14, tiles: ['8501/5787'] },
-    'https://x.test/b/14/8501/5787.json': { v: 1, b: [row(6.79, 46.62, 100, 6, 9, 2)] },
+    'https://x.test/b/14/8501/5787.json': { v: 1, b: [row(6.79, 46.62, 100, 6, 9, 2)], c: [[6790000, 46620000, 100, 0xaa5533]] },
   };
   const fetchImpl = async (url) => {
     calls.push(url);
@@ -92,6 +114,10 @@ test('loadSuisse : aucune requête hors de Suisse ni hors index ; erreurs sans e
   assert.equal(list.length, 1);
   assert.equal(list[0].eave, 6);
   assert.equal(calls.filter((u) => u.endsWith('index.json')).length, 1, 'index lu une fois');
+  const tuile = await loadSuisseTuile(8501, 5787, 14, 46.62, 6.79, opt);
+  assert.equal(tuile.b.length, 1);
+  assert.deepEqual(tuile.c, [{ lat: 46.62, lon: 6.79, area: 100, col: 0xaa5533 }]);
+  assert.deepEqual(await loadSuisseTuile(1, 2, 14, 45.76, 4.83, opt), { b: [], c: [] });
   assert.deepEqual(await loadSuisse(8501, 5787, 13, 46.62, 6.79, opt), [], 'autre zoom : vide');
   // Réseau en panne : jamais d'exception.
   const broken = { base: 'https://y.test/b/', fetchImpl: async () => { throw new Error('hors ligne'); } };
@@ -127,6 +153,20 @@ test('tileFeatures : un bâtiment associé prend la hauteur et le toit réels, l
   assert.deepEqual(featuresFromBytes(bytes, 8411, 5844, 14, LYON, null), base);
 });
 
+test('tileFeatures : la couleur du toit s\'associe au contour OpenStreetMap, même sans bâtiment suisse', () => {
+  const base = featuresFromBytes(bytes, 8411, 5844, 14, LYON);
+  const proj = makeProjection(LYON.lat, LYON.lon);
+  const [a, b] = base.buildings.filter((x) => x.minHeight === 0 && !x.hide3d && x.area >= 40);
+  const at = (x) => proj.toLatLon(x.cx, x.cz);
+  const c = parseCouleurs({ v: 1, c: [[Math.round(at(a).lon * 1e6), Math.round(at(a).lat * 1e6), Math.round(a.area * 1.05), 0xb05030]] });
+  const withCol = featuresFromBytes(bytes, 8411, 5844, 14, LYON, { b: [], c });
+  assert.equal(withCol.buildings.find((x) => x.id === a.id).roofCol, 0xb05030);
+  assert.equal('roofCol' in withCol.buildings.find((x) => x.id === b.id), false);
+  assert.equal(withCol.buildings.filter((x) => x.roofCol).length, 1);
+  // Hauteur et toit ne changent pas : la couleur est indépendante des bâtiments suisses.
+  assert.deepEqual(withCol.buildings.map((x) => [x.id, x.height]), base.buildings.map((x) => [x.id, x.height]));
+});
+
 const rect = (x0, z0, w, d) => [{ x: x0, z: z0 }, { x: x0 + w, z: z0 }, { x: x0 + w, z: z0 + d }, { x: x0, z: z0 + d }];
 const house = (extra = {}) => ({ id: 'h', rings: [rect(0, 0, 12, 8)], cx: 6, cz: 4, area: 96, height: 6, minHeight: 0, use: 'house', region: 'alpes', shop: null, edges: [1, 0, 0, 0], door: null, ...extra });
 const topOf = (b) => { const g = buildingsGeometry([b]), p = g.getAttribute('position'); let y = 0; for (let i = 0; i < p.count; i++) y = Math.max(y, p.getY(i)); return y; };
@@ -145,6 +185,30 @@ test('toit réel : faîtage à l\'égout + hauteur réelle, plat si swisstopo di
   assert.equal(pitchedRoof(house({ use: 'apartments', height: 9 })), null);
   assert.equal(pitchedRoof(house({ use: 'silo', swiss: { kind: TOIT.DEUX_PANS, rise: 4, az: 0, slope: 35 } })), null);
   assert.equal(pitchedRoof(house({ height: 16, swiss: { kind: TOIT.DEUX_PANS, rise: 4, az: 0, slope: 35 } })), null);
+});
+
+// Couleur (linéaire) d'un sommet du faîtage : le plus haut du maillage.
+const ridgeColour = (b) => {
+  const g = buildingsGeometry([b]), p = g.getAttribute('position'), c = g.getAttribute('color');
+  let top = -Infinity, at = 0;
+  for (let i = 0; i < p.count; i++) if (p.getY(i) > top) { top = p.getY(i); at = i; }
+  return [c.getX(at), c.getY(at), c.getZ(at)];
+};
+
+test('toit réel : la couleur relevée sur la photo aérienne remplace celle de la palette, sauf serre et silo', () => {
+  const roof = (col, extra = {}) => house({ swiss: { kind: TOIT.DEUX_PANS, rise: 4.2, az: 0, slope: 35 }, ...(col ? { roofCol: col } : null), ...extra });
+  const red = ridgeColour(roof(0xcc3322)), blue = ridgeColour(roof(0x3355cc));
+  assert.ok(red[0] > 0.5 && red[0] > red[2] * 4, String(red));
+  assert.ok(blue[2] > 0.4 && blue[2] > blue[0] * 3, String(blue));
+  // Sans couleur : la palette de la région ; plat : la couleur s'applique aussi.
+  assert.notDeepEqual(ridgeColour(roof(0)), red);
+  assert.deepEqual(ridgeColour(roof(0)), ridgeColour(roof(0)));
+  const flatRed = house({ swiss: { kind: TOIT.PLAT, rise: 0, az: 0, slope: 0 }, roofCol: 0xcc3322, use: 'shed', height: 3 });
+  const flatPlain = house({ swiss: { kind: TOIT.PLAT, rise: 0, az: 0, slope: 0 }, use: 'shed', height: 3 });
+  const sumOf = (b) => Array.from(buildingsGeometry([b]).getAttribute('color').array).reduce((m, v) => m + v, 0);
+  assert.notEqual(sumOf(flatRed), sumOf(flatPlain));
+  // Serre : sa matière propre.
+  assert.deepEqual(ridgeColour(roof(0xcc3322, { use: 'greenhouse', look: 'greenhouse' })), ridgeColour(roof(0x3355cc, { use: 'greenhouse', look: 'greenhouse' })));
 });
 
 // ---------- Les données publiées avec le jeu ----------

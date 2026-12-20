@@ -43,6 +43,20 @@ export function parseSuisse(json) {
   return out;
 }
 
+// Couleurs de toit d'une tuile (clé "c" de couleurs_toits.py) : [[lon×1e6, lat×1e6, surface m², 0xRRGGBB]] → [{ lat, lon, area, col }].
+// Une couleur 0 (inconnue) ou invalide est ignorée.
+export function parseCouleurs(json) {
+  if (!json || json.v !== SUISSE.format || !Array.isArray(json.c)) return [];
+  const out = [];
+  for (const r of json.c) {
+    if (!Array.isArray(r) || r.length < 4) continue;
+    const [lon, lat, area, col] = r;
+    if (![lon, lat, area, col].every(Number.isFinite) || area <= 0 || !Number.isInteger(col) || col <= 0 || col > 0xffffff) continue;
+    out.push({ lat: lat / 1e6, lon: lon / 1e6, area, col });
+  }
+  return out;
+}
+
 // Hauteur de jeu et toit d'un bâtiment suisse : { h, roof }. Toit plat ou à un pan : le bâtiment monte jusqu'en haut
 // (un pan : à mi-pente) et le jeu dessine un toit plat ; sinon le mur monte à l'égout et `rise` est la hauteur du faîtage
 // au-dessus de lui. `kind` garde la forme réelle (croupe : toit à quatre pans).
@@ -54,6 +68,24 @@ export function swissLook(rec) {
   }
   const rise = Math.min(RISE_MAX, Math.max(RISE_MIN, rec.ridge - rec.eave));
   return { h: Math.max(2.5, rec.eave), roof: { kind: rec.kind, rise, az: rec.az, slope: rec.slope } };
+}
+
+// Couleur de jeu d'un toit relevé sur l'orthophoto (0xRRGGBB → '#rrggbb') : la photo aérienne est voilée par l'air et
+// l'ombre des pans (écartée au relevé, ce qui éclaircit la médiane), on ravive la teinte (saturation × SAT) et on assombrit
+// un peu (clarté × DARK) : le jeu éclaire déjà chaque pan.
+const SAT = 1.4, DARK = 0.88;
+export function roofHex(col) {
+  const r = ((col >> 16) & 255) / 255, g = ((col >> 8) & 255) / 255, b = (col & 255) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l0 = (mx + mn) / 2, d = mx - mn;
+  let h = 0, sat = 0;
+  if (d > 1e-9) {
+    sat = d / (1 - Math.abs(2 * l0 - 1));
+    if (mx === r) h = ((g - b) / d + 6) % 6; else if (mx === g) h = (b - r) / d + 2; else h = (r - g) / d + 4;
+  }
+  const l = l0 * DARK, s2 = Math.min(1, sat * SAT), c = (1 - Math.abs(2 * l - 1)) * s2, x = c * (1 - Math.abs((h % 2) - 1)), m = l - c / 2;
+  const [r1, g1, b1] = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x];
+  const hex = (v) => Math.max(0, Math.min(255, Math.round((v + m) * 255))).toString(16).padStart(2, '0');
+  return `#${hex(r1)}${hex(g1)}${hex(b1)}`;
 }
 
 // Associe chaque bâtiment OpenFreeMap (items : { cx, cz, area, minHeight, hide }) à un bâtiment suisse (records de
@@ -122,15 +154,23 @@ export function loadSuisseIndex(base = suisseBase(), fetchImpl = globalThis.fetc
   return p;
 }
 
-// Bâtiments suisses de la tuile (x, y, z) : liste (vide hors Suisse, hors index ou en cas d'erreur). `lat`, `lon` : centre
-// de la tuile, pour ne rien demander hors de la Suisse. Jamais d'exception : le jeu ne dépend pas de ces données.
-export async function loadSuisse(x, y, z, lat, lon, { base = suisseBase(), fetchImpl = globalThis.fetch } = {}) {
-  if (z !== SUISSE.zoom || !inSuisse(lat, lon)) return [];
+// Données suisses de la tuile (x, y, z) : { b: bâtiments swissBUILDINGS3D, c: couleurs de toit swissIMAGE } (listes vides hors
+// Suisse, hors index ou en cas d'erreur). `lat`, `lon` : centre de la tuile, pour ne rien demander hors de la Suisse.
+// Jamais d'exception : le jeu ne dépend pas de ces données.
+export async function loadSuisseTuile(x, y, z, lat, lon, { base = suisseBase(), fetchImpl = globalThis.fetch } = {}) {
+  const none = { b: [], c: [] };
+  if (z !== SUISSE.zoom || !inSuisse(lat, lon)) return none;
   try {
     const index = await loadSuisseIndex(base, fetchImpl);
-    if (!index.has(`${x}/${y}`)) return [];
+    if (!index.has(`${x}/${y}`)) return none;
     const res = await fetchImpl(`${base}${z}/${x}/${y}.json`);
-    if (!res.ok) return [];
-    return parseSuisse(await res.json());
-  } catch { return []; }
+    if (!res.ok) return none;
+    const json = await res.json();
+    return { b: parseSuisse(json), c: parseCouleurs(json) };
+  } catch { return none; }
+}
+
+// Les seuls bâtiments suisses de la tuile (voir loadSuisseTuile).
+export async function loadSuisse(x, y, z, lat, lon, opts) {
+  return (await loadSuisseTuile(x, y, z, lat, lon, opts)).b;
 }
