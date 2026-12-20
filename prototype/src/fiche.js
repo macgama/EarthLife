@@ -40,10 +40,11 @@ export function zoneLine(zone, by = 'toi') {
   return zone.zombies > 0 ? `${head}${plural(zone.zombies, 'zombie', 'zombies')}` : `${head}presque nettoyée`;
 }
 
-// La fiche : { title, lines }.
-export function ficheOf({ title, home = false, searchedAt = null, searchedMs = 0, now = Date.now(), zone = null, by = 'toi', rooms = null } = {}) {
+// La fiche : { title, lines, address? }. `address` : adresse réelle du bâtiment (« Chemin de la Moille 12 », rues-noms.js),
+// à lire à la suite du titre sur sa ligne : elle n'ajoute aucune ligne.
+export function ficheOf({ title, home = false, searchedAt = null, searchedMs = 0, now = Date.now(), zone = null, by = 'toi', rooms = null, address = '' } = {}) {
   const lines = [searchLine({ home, searchedAt, searchedMs, now, rooms })];
   const z = zoneLine(zone, by);
   if (z) lines.push(z);
-  return { title, lines };
+  return { title, lines, ...(address ? { address } : null) };
 }

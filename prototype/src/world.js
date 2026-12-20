@@ -9,7 +9,7 @@ import { createTerrain, chunkHeights, createCanopy, canopyRegion, DECK_REACH, BA
 import { DEM_URL, demUrl, loadDemTile } from './dem.js';
 
 export const CHUNK = 64;
-const EMPTY = Object.freeze({ buildings: [], roads: [], water: [], waterLines: [], areas: [], zones: [], pois: [] });
+const EMPTY = Object.freeze({ buildings: [], roads: [], water: [], waterLines: [], areas: [], zones: [], pois: [], streets: [] });
 const ZONE_LOOT = { commercial: 'commercial', retail: 'retail', industrial: 'industrial', residential: 'house' };
 
 // relief : lire aussi les tuiles d'altitude (terrain.js) ; sans lui, ou si l'altitude n'arrive pas, le sol est plat.
@@ -20,6 +20,8 @@ export function createWorldStore(origin, { chunkSize = CHUNK, relief = false } =
     origin, chunkSize, proj,
     source: 'tiles', // 'tiles' ou 'procedural' (ville de secours)
     buildings: [], buildingIds: new Map(), pois: [], poiIds: new Set(),
+    // Noms de rues (rues-noms.js) : un tronçon vu par deux tuiles voisines n'est gardé qu'une fois.
+    streetIds: new Set(),
     // Voies (métro compris) et stations des trajets entre stations (transport.js) ; `rev` change à chaque ajout.
     tracks: [], trackIds: new Set(), stops: [], stopIds: new Set(), transitRev: 0,
     buckets: new Map(), tiles: new Map(),
@@ -41,7 +43,7 @@ function bucket(store, cx, cz, create) {
   const key = chunkKey(cx, cz);
   let b = store.buckets.get(key);
   if (!b && create) {
-    b = { buildings: [], roads: [], water: [], waterLines: [], areas: [], zones: [], pois: [] };
+    b = { buildings: [], roads: [], water: [], waterLines: [], areas: [], zones: [], pois: [], streets: [] };
     store.buckets.set(key, b);
   }
   return b;
@@ -122,6 +124,13 @@ export function addFeatures(store, f) {
   for (const w of f.waterLines) insert(store, 'waterLines', w, w.bounds);
   for (const a of f.areas) insert(store, 'areas', a, a.bounds);
   for (const z of f.zones) insert(store, 'zones', z, z.bounds);
+  for (const st of f.streets ?? []) {
+    const a = st.points[0], z = st.points[st.points.length - 1];
+    const key = `${st.name}|${a.x.toFixed(1)},${a.z.toFixed(1)}|${z.x.toFixed(1)},${z.z.toFixed(1)}|${st.points.length}`;
+    if (store.streetIds.has(key)) continue;
+    store.streetIds.add(key);
+    insert(store, 'streets', st, st.bounds);
+  }
 
   // Type de quartier (commerces, industrie) quand aucun lieu précis n'est connu.
   for (const b of fresh) {
