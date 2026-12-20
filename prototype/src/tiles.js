@@ -5,6 +5,7 @@ import { decodeTile, classifyRings } from './mvt.js';
 import { makeProjection, pointInPolygon } from './geo.js';
 import { regionOf } from './climat.js';
 import { frameOf, sameRow, lookOf } from './batiment-look.js';
+import { matchSuisse, swissLook } from './suisse.js';
 
 export const TILE_ZOOM = 14;
 export const TILEJSON_URL = 'https://tiles.openfreemap.org/planet';
@@ -844,7 +845,8 @@ function visualLook(it, use, inside, parkGrid, out, boxes, all) {
   return lookOf({ use, area: a, h, frame, poiParking, hasPoi, zoned, rural, rows, bigNear });
 }
 
-export function tileFeatures(layers, tx, ty, z, origin) {
+// `swiss` : bâtiments suisses réels de la tuile (parseSuisse, suisse.js), ou null : hauteur et toit réels à la place de la devinette.
+export function tileFeatures(layers, tx, ty, z, origin, swiss = null) {
   const proj = makeProjection(origin.lat, origin.lon);
   const n = 2 ** z;
   const out = { buildings: [], roads: [], water: [], waterLines: [], areas: [], zones: [], pois: [], tracks: [], stops: [] };
@@ -904,6 +906,18 @@ export function tileFeatures(layers, tx, ty, z, origin) {
           colour: own ? cssColour(props.colour) : null, bounds: boundsOf([rings[0]]), h: 0, stamp: 0, front: false, idx: all.length,
         });
       }
+    }
+  }
+  // Bâtiments suisses réels (swissBUILDINGS3D) : leur hauteur et leur toit passent avant ceux d'OSM ; les voisins ainsi
+  // renseignés servent aussi à deviner la hauteur de ceux que l'on n'a pas pu associer.
+  if (swiss?.length) {
+    const found = matchSuisse(all, swiss, (lat, lon) => proj.toLocal(lat, lon));
+    for (let i = 0; i < all.length; i++) {
+      if (!found[i]) continue;
+      const look = swissLook(found[i]);
+      all[i].rawH = look.h;
+      all[i].known = true;
+      all[i].swiss = look.roof;
     }
   }
   // Hauteurs : réelles quand OSM les donne, sinon médiane des voisins renseignés.
@@ -1158,16 +1172,16 @@ export function tileFeatures(layers, tx, ty, z, origin) {
       colour: it.colour,
       bounds: it.bounds,
       heightKnown: it.known, region: regionOf(it.lat, it.lon), use, shop, shops: shopPts.length,
-      edges: fe.edges, door, hide3d: it.hide, ...(look ? { look } : null),
+      edges: fe.edges, door, hide3d: it.hide, ...(look ? { look } : null), ...(it.swiss ? { swiss: it.swiss } : null),
     });
   }
   return out;
 }
 
 // Décodage et conversion d'une tuile brute.
-export function featuresFromBytes(bytes, tx, ty, z, origin) {
+export function featuresFromBytes(bytes, tx, ty, z, origin, swiss = null) {
   const layers = decodeTile(bytes, { layers: LAYERS });
-  return tileFeatures(layers, tx, ty, z, origin);
+  return tileFeatures(layers, tx, ty, z, origin, swiss);
 }
 
 // Règles des bâtiments partagées avec la découpe en pâtés (blocks.js), qui les applique en coordonnées de tuile :

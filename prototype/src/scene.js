@@ -280,6 +280,8 @@ const EDICULE_SHIFT = 3.5;
 const RIDGE_K = { sud: 0.6, nord: 0.65, monde: 0.6, alpes: 0.42, brique: 0.6, est: 0.55, asie: 0.5, adobe: 0.5 };
 const ridgeOf = (H, hs, k = 0.6) => H + Math.min(3.5, Math.max(1.2, k * hs));
 const ridgeK = (b, use) => (use === 'greenhouse' ? 0.3 : use === 'barn' ? 0.45 : RIDGE_K[b.region] ?? 0.6);
+// Faîtage : la hauteur réelle (swissBUILDINGS3D, b.swiss.rise au-dessus de l'égout) quand on la connaît, sinon la devinette.
+const ridgeY = (b, H, hs, use) => (b.swiss?.rise > 0 ? H + b.swiss.rise : ridgeOf(H, hs, ridgeK(b, use)));
 
 // Toit à pans : maisons, abris et églises bas, d'un seul tenant. Emprise à 4 sommets (une fois les sommets presque
 // alignés retirés) : pans calés sur l'emprise elle-même. Sinon rectangle orienté, gardé seulement si tout son débord
@@ -288,16 +290,24 @@ const ridgeK = (b, use) => (use === 'greenhouse' ? 0.3 : use === 'barn' ? 0.45 :
 const EAVE = 0.35, EAVE_SLACK = 0.25;
 const PITCHED_USES = new Set(['house', 'shed', 'church', 'barn', 'greenhouse']);
 const eaveOf = (b, use) => (use === 'barn' ? (b.region === 'alpes' ? 0.7 : 0.5) : use === 'house' && b.region === 'alpes' ? 0.7 : EAVE);
+// Toit réel d'un bâtiment suisse (b.swiss, suisse.js) : plat ou à un pan (rise 0) = toit plat, quelle que soit l'utilisation ;
+// à pans = toit à pans pour toute utilisation qui n'a pas son propre dessin (silo, serre, parking, tour d'habitation), jusqu'à
+// 14 m d'égout et 26 m de portée (grandes fermes). Deux pans : pignons ; croupe : quatre pans. Même ajustement à l'emprise.
+const SWISS_OWN_ROOF = new Set(['silo', 'greenhouse', 'parking', 'highrise', 'tower']);
 export function pitchedRoof(b, use = b.look ?? b.use, outerArea = signedArea(b.rings[0])) {
-  if (!PITCHED_USES.has(use) || b.height > 10 || b.rings.length !== 1 || (b.minHeight ?? 0) !== 0) return null;
-  const span = use === 'barn' || use === 'greenhouse' ? 26 : 14, eave = eaveOf(b, use);
+  const sw = b.swiss;
+  if (sw ? !(sw.rise > 0) || SWISS_OWN_ROOF.has(use) || b.height > 14 : !PITCHED_USES.has(use) || b.height > 10) return null;
+  if (b.rings.length !== 1 || (b.minHeight ?? 0) !== 0) return null;
+  const span = sw || use === 'barn' || use === 'greenhouse' ? 26 : 14, eave = eaveOf(b, use);
   const ring = b.rings[0];
   const quad = quadRoof(ring, span);
   if (quad) return { ...quad, eave };
   const r = orientedRect(ring);
   const fill = r ? Math.abs(outerArea) / (4 * r.hl * r.hs) : 0;
   if (!r || fill < 0.8 || r.hs * 2 > span || r.hs <= 0.5 || !eavesFit(r, ring, eave)) return null;
-  return { ...r, kind: 'rect', gable: fill >= 0.95, eave };
+  // Une croupe réelle donne quatre pans ; deux pans réels, des pignons même si l'emprise n'est pas un rectangle parfait.
+  const gable = sw ? sw.kind !== 3 : fill >= 0.95;
+  return { ...r, kind: 'rect', gable, eave };
 }
 
 function segDistXZ(px, pz, a, b) {
@@ -511,7 +521,7 @@ export function buildingsGeometry(buildings, floorOf = null) {
       tri.col = roofCol;
       const { q, hs, eave } = rect;
       const e = grownRing(q, eave);
-      const ye = H - 0.12, yr = ridgeOf(H, hs, ridgeK(b, look));
+      const ye = H - 0.12, yr = ridgeY(b, H, hs, look);
       const mid = (a, c) => ({ x: (a.x + c.x) / 2, z: (a.z + c.z) / 2 });
       const r0 = mid(e[0], e[1]), r1 = mid(e[2], e[3]);
       roofTri(e[1].x, ye, e[1].z, e[2].x, ye, e[2].z, r1.x, yr, r1.z);
@@ -555,7 +565,7 @@ export function buildingsGeometry(buildings, floorOf = null) {
       tri.col = roofCol;
       const { cx, cz, ux, uz, hl, hs, eave } = rect;
       const vx = -uz, vz = ux;
-      const HL = hl + eave, HS = hs + eave, ye = H - 0.12, yr = ridgeOf(H, hs, ridgeK(b, look));
+      const HL = hl + eave, HS = hs + eave, ye = H - 0.12, yr = ridgeY(b, H, hs, look);
       const P = (a, c) => ({ x: cx + ux * a + vx * c, z: cz + uz * a + vz * c });
       const rl = rect.gable ? HL : Math.max(0, HL - HS);
       const r0 = P(-rl, 0), r1 = P(rl, 0);
