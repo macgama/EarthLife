@@ -2,7 +2,7 @@
 // (test/fixtures/offline-routes.mjs), crochets ?debug=1 avec ?trouve=1 (les essais ramassent sinon tout seuls) et ?interieur=0
 // (fouille depuis la façade).
 //   node test/trouvailles-acceptance.mjs [dossier-des-captures]        (browser-shots/trouvailles par défaut)
-// Variables : ROUTES, PLAYWRIGHT_MODULE, PORT, ONLY (desktop ou mobile).
+// Variables : ROUTES, PLAYWRIGHT_MODULE, PORT, ONLY (desktop, mobile ou paysage).
 // Déroulé : une fouille de façade rend la main à la fenêtre (jeu en pause, sac intact) ; l'équipement se porte d'un toucher, un
 // objet entre dans le sac, le sac plein refuse et se vide d'un objet pour faire de la place ; « Laisser le reste » (ou Échap) ferme
 // et le dit ; une seconde fouille se vide d'un « Tout prendre » et se ferme sur « Terminé ». Sur téléphone, la fenêtre tient dans
@@ -45,6 +45,8 @@ const note = (text) => console.log(`     ${text}`);
 const DEVICES = {
   desktop: { viewport: { width: 1280, height: 800 }, locale: 'fr-FR' },
   mobile: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'fr-FR' },
+  // Téléphone tenu en travers : 390 px de haut, de quoi montrer la liste d'objets à côté du détail (feuille en deux volets).
+  paysage: { viewport: { width: 844, height: 390 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'fr-FR' },
 };
 
 // Notifications vues (#toast-text), posé avant le chargement de chaque page.
@@ -381,11 +383,66 @@ async function scenario(device) {
   await ctx.close();
 }
 
+// Téléphone en paysage : « Mon sac », « Habillement » et « Trouvé » gardent une liste d'objets lisible (tête et pied fixes ne doivent pas la
+// réduire à une rangée) : feuille dans l'écran, liste à gauche d'au moins 200 px de haut, détail et boutons à droite, rien qui déborde.
+async function landscape() {
+  const tag = 'paysage';
+  const ctx = await newContext('paysage');
+  const page = await ctx.newPage();
+  watchErrors(page, tag);
+  await page.goto(START);
+  if (!check(await started(page), `${tag} : partie démarrée`)) { await ctx.close(); return; }
+  await clearZombies(page);
+  await debug(page, 'give', { conserve: 3, eau: 2, bois: 6, clous: 8, tissu: 3, bandage: 2, batte_cloutee: 1, manteau: 1, bonnet: 1, lampe_torche: 1, pistolet: 1, balles: 12 });
+  const fit = (scope) => ev(page, (sc) => {
+    const root = document.querySelector(sc);
+    const box = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+    const sheet = box(root.querySelector('.tv-sheet')), body = root.querySelector('.tv-body'), foot = root.querySelector('.tv-foot'), prim = root.querySelector('.tv-primary');
+    const small = [...root.querySelectorAll('.tv-foot .tv-btn')].filter((b) => !b.disabled && b.getBoundingClientRect().height < 44).length;
+    return { vw: innerWidth, vh: innerHeight, sheet, body: box(body), bodyScroll: body.scrollHeight, foot: box(foot), footOver: foot.scrollHeight - foot.clientHeight, prim: prim ? box(prim) : null, small, docW: document.documentElement.scrollWidth };
+  }, scope);
+  const check2 = (f, what) => {
+    check(f.sheet.l >= -0.5 && f.sheet.r <= f.vw + 0.5 && f.sheet.t >= -0.5 && f.sheet.b <= f.vh + 0.5 && f.docW <= f.vw, `${tag} : ${what} : la feuille tient dans l'écran de ${f.vw} × ${f.vh} px (${Math.round(f.sheet.l)}→${Math.round(f.sheet.r)}, bas ${Math.round(f.sheet.b)})`);
+    check(f.body.h >= 200, `${tag} : ${what} : la liste d'objets fait ${Math.round(f.body.h)} px de haut (200 au moins, ${Math.round(f.bodyScroll)} de contenu)`);
+    check(f.foot.l >= f.body.r - 1 && f.foot.r <= f.vw + 0.5, `${tag} : ${what} : détail et boutons à droite de la liste (${Math.round(f.foot.l)} ≥ ${Math.round(f.body.r)})`);
+    check(f.footOver <= 1, `${tag} : ${what} : le volet de droite n'a rien à défiler (${Math.round(f.footOver)} px de trop)`);
+    check(!f.prim || (f.prim.b <= f.vh + 0.5 && f.prim.t >= 0), `${tag} : ${what} : le bouton principal est dans l'écran`);
+    check(f.small === 0, `${tag} : ${what} : boutons du volet de droite de 44 px de haut au moins`);
+  };
+  // « Mon sac »
+  await page.tap('#bag-open');
+  if (!check(!!(await until(page, () => window.__earthlife.finds.isOpen() || null, null, 30000)), `${tag} : le sac s'ouvre`)) { await shot(page, 'paysage-00-echec'); await ctx.close(); return; }
+  await wait(800);
+  check2(await fit('#finds'), 'sac');
+  await shot(page, 'paysage-01-sac');
+  await page.tap('#finds .tv-grid .tv-slot');
+  await wait(400);
+  check2(await fit('#finds'), 'sac, objet touché');
+  await shot(page, 'paysage-02-sac-objet');
+  // « Habillement » depuis le sac
+  await page.tap('#finds .tv-dress');
+  check(!!(await until(page, () => window.__earthlife.dressing.isOpen() || null, null, 30000)), `${tag} : l'habillement s'ouvre`);
+  await wait(800);
+  check2(await fit('#dressing'), 'habillement');
+  await shot(page, 'paysage-03-habillement');
+  await ev(page, () => { window.__earthlife.dressing.close({ silent: true }); window.__earthlife.finds.close({ silent: true }); });
+  // « Trouvé »
+  await ev(page, () => { const e = window.__earthlife; e.finds.open(e.session, { title: 'Fouille terminée', kicker: 'Cuisine', sub: 'Tu as trouvé :', found: { conserve: 2, eau: 1, bois: 4, clous: 3, bandage: 1, manteau: 1, pistolet: 1, balles: 6 }, notes: ['Le sac est presque plein.'] }); });
+  await wait(800);
+  check2(await fit('#finds'), 'trouvé');
+  await shot(page, 'paysage-04-trouve');
+  await ctx.close();
+}
+
 try {
   for (const device of ['desktop', 'mobile']) {
     if (only && only !== device) continue;
     console.log(`\n== ${device} ==`);
     await scenario(device);
+  }
+  if (!only || only === 'paysage') {
+    console.log('\n== paysage ==');
+    await landscape();
   }
 } finally {
   await browser.close();

@@ -167,6 +167,8 @@ export const DRESS_CSS = `
 .hb-t-light { border-color: var(--c-warn, #ffc23d); }
 .hb-none { color: var(--c-text-3, #86929c); font-size: var(--fs-sm, 13px); text-align: center; }
 @media (min-width: 640px) { .hb-sheet { width: min(100%, 760px); } }
+/* Téléphone en paysage : même feuille en deux volets que « Trouvé » (voir tv- dans trouvailles), plus large que 760 px seulement si l'écran l'est. */
+@media (orientation: landscape) and (max-height: 500px) { .tv-sheet.hb-sheet { width: min(100%, 940px); } }
 `;
 
 function injectStyle(doc) {

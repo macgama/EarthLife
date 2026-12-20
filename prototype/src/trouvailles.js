@@ -506,6 +506,24 @@ export const FINDS_CSS = `
   .tv-sheet.tv-bagmode { width: min(100%, 560px); }
   .tv-bagmode .tv-body { grid-template-columns: minmax(0, 1fr); }
 }
+/* Téléphone en paysage (moins de 500 px de haut) : tête et pied fixes ne laissaient que 70 à 120 px à la liste d'objets. La feuille prend
+   toute la hauteur et se coupe en deux : la liste à gauche, le détail et les boutons à droite. Sert aussi à « Mon sac » et « Habillement ». */
+@media (orientation: landscape) and (max-height: 500px) {
+  .tv-host { align-items: stretch; padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); }
+  .tv-sheet, .tv-sheet.tv-bagmode { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, 300px); grid-template-rows: auto auto minmax(0, 1fr);
+    width: min(100%, 940px); height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; }
+  .tv-head { grid-column: 1 / -1; align-items: center; padding: 6px var(--sp-2, 8px) 4px var(--sp-4, 16px); }
+  .tv-head-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-3, 12px); }
+  .tv-title { margin-top: 0; font-size: 18px; }
+  .tv-sub { margin-top: 0; }
+  .tv-notes { grid-column: 1; grid-row: 2; margin: 0 var(--sp-4, 16px) 4px; padding: 4px var(--sp-3, 12px); }
+  .tv-body { grid-column: 1; grid-row: 3; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); padding-bottom: var(--sp-2, 8px); }
+  .tv-bagmode .tv-body { grid-template-columns: minmax(0, 1fr); }
+  .tv-foot { grid-column: 2; grid-row: 2 / 4; min-height: 0; align-content: start; overflow-y: auto; overscroll-behavior: contain;
+    padding: var(--sp-2, 8px) var(--sp-3, 12px) max(var(--sp-2, 8px), env(safe-area-inset-bottom, 0px)); border-top: 0; border-left: 1px solid ${T.line}; }
+  .tv-detail { min-height: 56px; }
+  .tv-worn { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); margin-bottom: var(--sp-2, 8px); }
+}
 @keyframes tv-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes tv-rise { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .tv-host, .tv-sheet.tv-enter { animation: tv-fade ${T.fast} linear !important; } .tv-gauge > i { transition: none; } }
